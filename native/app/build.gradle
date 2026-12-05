@@ -2,6 +2,13 @@ plugins {
     id 'com.android.application'
 }
 
+def hasStableSigning = [
+    System.getenv('DIARY_KEYSTORE_PATH'),
+    System.getenv('DIARY_KEYSTORE_PASSWORD'),
+    System.getenv('DIARY_KEY_ALIAS'),
+    System.getenv('DIARY_KEY_PASSWORD')
+].every { it != null && !it.isEmpty() }
+
 android {
     namespace 'tech.alliluya.diary'
     compileSdk 35
@@ -10,7 +17,25 @@ android {
         applicationId 'tech.alliluya.diary'
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName '1.1.0'
+        versionCode 4
+        versionName '1.1.1'
+    }
+
+    signingConfigs {
+        if (hasStableSigning) {
+            diaryStable {
+                storeFile file(System.getenv('DIARY_KEYSTORE_PATH'))
+                storePassword System.getenv('DIARY_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('DIARY_KEY_ALIAS')
+                keyPassword System.getenv('DIARY_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig hasStableSigning ? signingConfigs.diaryStable : signingConfigs.debug
+            minifyEnabled false
+        }
     }
 }
