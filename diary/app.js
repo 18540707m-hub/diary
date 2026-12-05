@@ -19,7 +19,7 @@
   let lockTimer = null;
   let inactivityTimer = null;
   let toastTimer = null;
-  let autosaveBusy = false;
+  let saveQueue = Promise.resolve();
 
   function openDatabase() {
     return new Promise((resolve, reject) => {
@@ -134,6 +134,7 @@
   }
   async function lock() {
     if (saveTimer) { clearTimeout(saveTimer); await saveCurrent(); }
+    await saveQueue;
     key = null; notes = []; selectedId = null;
     notebook.hidden = true; $('topActions').hidden = true; gate.hidden = false;
     $('searchInput').value = ''; $('gateStatus').textContent = '';
@@ -188,14 +189,25 @@
   }
   async function saveCurrent() {
     clearTimeout(saveTimer); saveTimer = null;
-    const note = currentNote(); if (!note || !key || autosaveBusy) return;
-    autosaveBusy = true;
-    try {
-      const encrypted = await encryptPayload(stripUi(note));
-      await putRow({ id:note.id, ...encrypted, updated:note.updated });
-      $('saveState').textContent = 'Saved on this device';
-    } catch { $('saveState').textContent = 'Could not save — check device storage'; }
-    finally { autosaveBusy = false; }
+    const note = currentNote(); if (!note || !key) return saveQueue;
+    const noteId = note.id;
+    const savedVersion = note.updated;
+    const payload = stripUi(note);
+    const secret = key;
+    saveQueue = saveQueue.catch(() => {}).then(async () => {
+      try {
+        const encrypted = await encryptPayload(payload, secret);
+        await putRow({ id:noteId, ...encrypted, updated:savedVersion });
+        if (selectedId === noteId) $('saveState').textContent = 'Saved on this device';
+      } catch {
+        if (selectedId === noteId) $('saveState').textContent = 'Could not save — check device storage';
+      }
+      const latest = notes.find(item => item.id === noteId);
+      if (latest && latest.updated !== savedVersion && selectedId === noteId) {
+        clearTimeout(saveTimer); saveTimer = setTimeout(saveCurrent, 0);
+      }
+    });
+    return saveQueue;
   }
   function stripUi(note) {
     const {id, updated, ...payload} = note;
@@ -241,6 +253,7 @@
     let done = 0, failed = 0;
     for (const file of files) {
       try {
+        resetInactivity();
         const note = await makeImportedNote(file);
         const encrypted = await encryptPayload(stripUi(note));
         await putRow({id:note.id, ...encrypted, updated:note.updated});
