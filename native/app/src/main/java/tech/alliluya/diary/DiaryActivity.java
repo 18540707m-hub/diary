@@ -96,6 +96,7 @@ public final class DiaryActivity extends Activity {
     private String pendingOriginalName;
     private String pendingOriginalMime;
     private boolean isLocked = true;
+    private boolean awaitingPicker = false;
     private long lastInteraction = System.currentTimeMillis();
 
     @Override public void onCreate(Bundle state) {
@@ -117,7 +118,7 @@ public final class DiaryActivity extends Activity {
 
     @Override protected void onPause() {
         super.onPause();
-        if (!isLocked) {
+        if (!isLocked && !awaitingPicker) {
             handler.removeCallbacks(backgroundLockRunnable);
             backgroundLockRunnable = () -> { if (System.currentTimeMillis() - lastInteraction >= 2 * 60 * 1000L) lockNotebook(); };
             handler.postDelayed(backgroundLockRunnable, 2 * 60 * 1000L);
@@ -126,6 +127,7 @@ public final class DiaryActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (awaitingPicker) { handler.removeCallbacks(backgroundLockRunnable); return; }
         handler.removeCallbacks(backgroundLockRunnable);
         if (!isLocked && System.currentTimeMillis() - lastInteraction >= 10 * 60 * 1000L) lockNotebook();
     }
@@ -193,13 +195,13 @@ public final class DiaryActivity extends Activity {
         Button add = button("New note", true); Button importFiles = button("Import files", false); Button importFolder = button("Import folder", false);
         buttons.addView(add, new LinearLayout.LayoutParams(0, dp(46), 1)); LinearLayout.LayoutParams b2=new LinearLayout.LayoutParams(0,dp(46),1);b2.leftMargin=dp(6);buttons.addView(importFiles,b2);LinearLayout.LayoutParams b3=new LinearLayout.LayoutParams(0,dp(46),1);b3.leftMargin=dp(6);buttons.addView(importFolder,b3); page.addView(buttons);
         LinearLayout utility = row(); Button backup=button("Encrypted backup",false);utility.addView(backup,new LinearLayout.LayoutParams(-1,dp(38),1));page.addView(utility);
-        ListView list = new ListView(this); list.setDividerHeight(dp(1)); list.setDividerColor(Color.rgb(229,225,216)); list.setCacheColorHint(Color.TRANSPARENT); list.setBackgroundColor(Color.TRANSPARENT);
+        ListView list = new ListView(this); list.setDividerHeight(dp(1)); list.setDivider(new android.graphics.drawable.ColorDrawable(Color.rgb(229,225,216))); list.setCacheColorHint(Color.TRANSPARENT); list.setBackgroundColor(Color.TRANSPARENT);
         adapter = new NoteAdapter(); list.setAdapter(adapter);
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(-1, 0, 1); listLp.topMargin=dp(12); page.addView(list,listLp);
         list.setOnItemClickListener((parent,view,position,id)->openEditor(visibleNotes.get(position)));
         add.setOnClickListener(v -> { Note note=new Note();note.id=UUID.randomUUID().toString();note.created=System.currentTimeMillis();note.updated=note.created;note.title="";note.text="";notes.add(0,note);database.write(note,key);openEditor(note); });
-        importFiles.setOnClickListener(v -> { Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(intent,REQ_FILES); });
-        importFolder.setOnClickListener(v -> { Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(intent,REQ_FOLDER); });
+        importFiles.setOnClickListener(v -> { Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);launchPicker(intent,REQ_FILES); });
+        importFolder.setOnClickListener(v -> { Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);launchPicker(intent,REQ_FOLDER); });
         backup.setOnClickListener(v -> saveBackup());
         searchInput.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){refreshVisible();}public void afterTextChanged(Editable e){}});
         refreshVisible();
@@ -256,21 +258,44 @@ public final class DiaryActivity extends Activity {
     }
 
     private void saveOriginal(Note note) {
-        if(note.original==null)return;pendingOriginalBytes=Base64.decode(note.original,Base64.DEFAULT);pendingOriginalName=note.sourceName==null?"note":note.sourceName;pendingOriginalMime=note.mime==null?"application/octet-stream":note.mime;Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType(pendingOriginalMime);intent.putExtra(Intent.EXTRA_TITLE,pendingOriginalName);startActivityForResult(intent,REQ_ORIGINAL_SAVE);
+        if(note.original==null)return;pendingOriginalBytes=Base64.decode(note.original,Base64.DEFAULT);pendingOriginalName=note.sourceName==null?"note":note.sourceName;pendingOriginalMime=note.mime==null?"application/octet-stream":note.mime;Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType(pendingOriginalMime);intent.putExtra(Intent.EXTRA_TITLE,pendingOriginalName);launchPicker(intent,REQ_ORIGINAL_SAVE);
     }
 
     private void saveBackup() {
-        try{JSONObject backup=new JSONObject();backup.put("format","diary-encrypted-backup");backup.put("version",1);backup.put("created",System.currentTimeMillis());backup.put("salt",preferences.getString("salt",""));backup.put("verifierIv",preferences.getString("verifierIv",""));backup.put("verifierCipher",preferences.getString("verifierCipher",""));JSONArray records=new JSONArray();for(EncryptedRow row:database.rawRows()){JSONObject item=new JSONObject();item.put("id",row.id);item.put("updated",row.updated);item.put("iv",Base64.encodeToString(row.data.iv,Base64.NO_WRAP));item.put("ciphertext",Base64.encodeToString(row.data.ciphertext,Base64.NO_WRAP));records.put(item);}backup.put("records",records);Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/json");intent.putExtra(Intent.EXTRA_TITLE,"diary-encrypted-backup.json");pendingBackup=backup.toString().getBytes(StandardCharsets.UTF_8);startActivityForResult(intent,REQ_BACKUP_SAVE);}catch(Exception e){Toast.makeText(this,"Could not prepare backup",Toast.LENGTH_LONG).show();}
+        try{JSONObject backup=new JSONObject();backup.put("format","diary-encrypted-backup");backup.put("version",1);backup.put("created",System.currentTimeMillis());backup.put("salt",preferences.getString("salt",""));backup.put("verifierIv",preferences.getString("verifierIv",""));backup.put("verifierCipher",preferences.getString("verifierCipher",""));JSONArray records=new JSONArray();for(EncryptedRow row:database.rawRows()){JSONObject item=new JSONObject();item.put("id",row.id);item.put("updated",row.updated);item.put("iv",Base64.encodeToString(row.data.iv,Base64.NO_WRAP));item.put("ciphertext",Base64.encodeToString(row.data.ciphertext,Base64.NO_WRAP));records.put(item);}backup.put("records",records);Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/json");intent.putExtra(Intent.EXTRA_TITLE,"diary-encrypted-backup.json");pendingBackup=backup.toString().getBytes(StandardCharsets.UTF_8);launchPicker(intent,REQ_BACKUP_SAVE);}catch(Exception e){Toast.makeText(this,"Could not prepare backup",Toast.LENGTH_LONG).show();}
     }
     private byte[] pendingBackup;
 
-    private void openBackup() {Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/json");startActivityForResult(intent,REQ_BACKUP_OPEN);}
+    private void openBackup() {Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/json");launchPicker(intent,REQ_BACKUP_OPEN);}
 
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null&&data.getClipData()==null)return;Uri uri=data.getData();if(request==REQ_FILES){ArrayList<Uri> files=new ArrayList<>();if(data.getClipData()!=null){for(int i=0;i<data.getClipData().getItemCount();i++)files.add(data.getClipData().getItemAt(i).getUri());}else if(uri!=null)files.add(uri);importUris(files);}else if(request==REQ_FOLDER&&uri!=null)importFolder(uri);else if(request==REQ_BACKUP_OPEN&&uri!=null)restoreBackup(uri);else if(request==REQ_BACKUP_SAVE&&uri!=null)writeBytes(uri,pendingBackup);else if(request==REQ_ORIGINAL_SAVE&&uri!=null)writeBytes(uri,pendingOriginalBytes);}
+    private void launchPicker(Intent intent,int requestCode){awaitingPicker=true;handler.removeCallbacks(autoLockRunnable);startActivityForResult(intent,requestCode);}
+
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);awaitingPicker=false;lastInteraction=System.currentTimeMillis();if(!isLocked)scheduleAutoLock();if(result!=RESULT_OK||data==null||data.getData()==null&&data.getClipData()==null)return;Uri uri=data.getData();if(request==REQ_FILES){ArrayList<Uri> files=new ArrayList<>();if(data.getClipData()!=null){for(int i=0;i<data.getClipData().getItemCount();i++)files.add(data.getClipData().getItemAt(i).getUri());}else if(uri!=null)files.add(uri);importUris(files);}else if(request==REQ_FOLDER&&uri!=null)importFolder(uri);else if(request==REQ_BACKUP_OPEN&&uri!=null)restoreBackup(uri);else if(request==REQ_BACKUP_SAVE&&uri!=null)writeBytes(uri,pendingBackup);else if(request==REQ_ORIGINAL_SAVE&&uri!=null)writeBytes(uri,pendingOriginalBytes);}
 
     private void restoreBackup(Uri uri) {
         if(preferences.contains("salt")||database.count()>0){Toast.makeText(this,"Restore is available only in a new empty notebook.",Toast.LENGTH_LONG).show();return;}
-        try{String raw;try(InputStream input=getContentResolver().openInputStream(uri)){raw=new String(readAll(input,12*1024*1024),StandardCharsets.UTF_8);}JSONObject backup=new JSONObject(raw);if(!"diary-encrypted-backup".equals(backup.optString("format"))||backup.optInt("version")!=1)throw new Exception("Not a Diary encrypted backup");EditText field=edit("Backup passphrase",true);new AlertDialog.Builder(this).setTitle("Restore encrypted backup").setMessage("Enter the passphrase used to create this backup.").setView(field).setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,w)->worker.execute(()->{try{byte[] salt=Base64.decode(backup.getString("salt"),Base64.DEFAULT);SecretKeySpec restoreKey=derive(field.getText().toString(),salt);Encrypted verifier=new Encrypted(Base64.decode(backup.getString("verifierIv"),Base64.DEFAULT),Base64.decode(backup.getString("verifierCipher"),Base64.DEFAULT));if(!"DIARY_PRIVATE_V1".equals(new String(decrypt(verifier,restoreKey),StandardCharsets.UTF_8)))throw new Exception("Wrong passphrase");JSONArray rows=backup.getJSONArray("records");for(int i=0;i<rows.length();i++){JSONObject item=rows.getJSONObject(i);database.writeEncrypted(item.getString("id"),item.optLong("updated",System.currentTimeMillis()),new Encrypted(Base64.decode(item.getString("iv"),Base64.DEFAULT),Base64.decode(item.getString("ciphertext"),Base64.DEFAULT)));}preferences.edit().putString("salt",backup.getString("salt")).putString("verifierIv",backup.getString("verifierIv")).putString("verifierCipher",backup.getString("verifierCipher")).apply();key=restoreKey;runOnUiThread(this::showHome);}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Could not restore. Check the passphrase and backup.",Toast.LENGTH_LONG).show());}})).show();}catch(Exception e){Toast.makeText(this,"That backup file could not be read.",Toast.LENGTH_LONG).show();}
+        try {
+            String raw;
+            try(InputStream input=getContentResolver().openInputStream(uri)){raw=new String(readAll(input,12*1024*1024),StandardCharsets.UTF_8);}
+            JSONObject backup=new JSONObject(raw);
+            if(!"diary-encrypted-backup".equals(backup.optString("format"))||backup.optInt("version")!=1)throw new Exception("Not a Diary encrypted backup");
+            EditText field=edit("Backup passphrase",true);
+            new AlertDialog.Builder(this).setTitle("Restore encrypted backup").setMessage("Enter the passphrase used to create this backup.").setView(field).setNegativeButton("Cancel",null).setPositiveButton("Restore",(dialog,which)->{
+                String entered=field.getText().toString();
+                worker.execute(()->{
+                    try {
+                        byte[] salt=Base64.decode(backup.getString("salt"),Base64.DEFAULT);
+                        SecretKeySpec restoreKey=derive(entered,salt);
+                        Encrypted verifier=new Encrypted(Base64.decode(backup.getString("verifierIv"),Base64.DEFAULT),Base64.decode(backup.getString("verifierCipher"),Base64.DEFAULT));
+                        if(!"DIARY_PRIVATE_V1".equals(new String(decrypt(verifier,restoreKey),StandardCharsets.UTF_8)))throw new Exception("Wrong passphrase");
+                        JSONArray rows=backup.getJSONArray("records");
+                        for(int i=0;i<rows.length();i++){JSONObject item=rows.getJSONObject(i);database.writeEncrypted(item.getString("id"),item.optLong("updated",System.currentTimeMillis()),new Encrypted(Base64.decode(item.getString("iv"),Base64.DEFAULT),Base64.decode(item.getString("ciphertext"),Base64.DEFAULT)));}
+                        preferences.edit().putString("salt",backup.getString("salt")).putString("verifierIv",backup.getString("verifierIv")).putString("verifierCipher",backup.getString("verifierCipher")).apply();
+                        key=restoreKey;runOnUiThread(this::showHome);
+                    } catch(Exception e) {runOnUiThread(()->Toast.makeText(this,"Could not restore. Check the passphrase and backup.",Toast.LENGTH_LONG).show());}
+                });
+            }).show();
+        } catch(Exception e) {Toast.makeText(this,"That backup file could not be read.",Toast.LENGTH_LONG).show();}
     }
 
     private void writeBytes(Uri uri,byte[] bytes){if(bytes==null)return;worker.execute(()->{try(OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new Exception("No output stream");out.write(bytes);runOnUiThread(()->Toast.makeText(this,"Saved.",Toast.LENGTH_SHORT).show());}catch(Exception e){runOnUiThread(()->Toast.makeText(this,"Could not save file.",Toast.LENGTH_LONG).show());}});}
@@ -290,7 +315,8 @@ public final class DiaryActivity extends Activity {
     private LinearLayout baseLayout(){LinearLayout l=column();l.setBackgroundColor(Color.rgb(244,241,235));setContentView(l);return l;}
     private LinearLayout column(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
     private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);return l;}
-    private TextView text(String value,int size,int color,int style){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(Color.parseColor(color));t.setTypeface(Typeface.DEFAULT,style);return t;}
+    private TextView text(String value,int size,int color,int style){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setTypeface(Typeface.DEFAULT,style);return t;}
+    private TextView text(String value,int size,String color,int style){return text(value,size,Color.parseColor(color),style);}
     private TextView label(String value,int size,String color,int style){TextView t=text(value,size,Color.parseColor(color),style);t.setLetterSpacing(.08f);return t;}
     private EditText edit(String hint,boolean password){EditText e=new EditText(this);e.setSingleLine(!password);e.setHint(hint);e.setTextSize(15);e.setTextColor(Color.parseColor(INK));e.setHintTextColor(Color.rgb(145,145,137));e.setPadding(dp(13),dp(11),dp(13),dp(11));e.setBackground(roundBackground("#FFFEFA"));if(password)e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);return e;}
     private Button button(String title,boolean primary){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextSize(13);b.setTextColor(primary?Color.WHITE:Color.parseColor(INK));b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setBackground(roundBackground(primary?GREEN:"#EAE8E1"));return b;}
