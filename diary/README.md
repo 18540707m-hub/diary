@@ -4,9 +4,9 @@ A private, offline-first notebook for a phone. The app stores note data in the b
 
 ## Deploy
 
-This repository's GitHub Pages workflow publishes the files in this directory. In the repository, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. After the workflow succeeds, open the Pages URL in Chrome on the phone, unlock or create the notebook, then use Chrome's menu → **Add to Home screen**. Open it once while online so the offline shell can be cached. Then it works without a connection.
+This repository's GitHub Pages workflow publishes the files in this directory. In the repository, open **Settings → Pages** and set **Build and deployment → Source** to **GitHub Actions**. After the workflow succeeds, open `https://18540707m-hub.github.io/diary/` in Chrome on the phone, unlock or create the notebook, then use Chrome's menu → **Add to Home screen**. Open it once while online so the offline shell can be cached. Then it works without a connection.
 
-The app makes no API calls and loads no third-party scripts, fonts, analytics, or remote services. The service worker caches only the app shell. Imported files and notes are never sent to GitHub Pages; GitHub receives the app source code only.
+The repository and the published app code are public. The app makes no API calls and loads no third-party scripts, fonts, analytics, or remote services. The service worker caches only the app shell. Imported files and notes are never sent to GitHub Pages; GitHub receives the app source code only. Anyone may inspect or copy the app, but a visitor cannot see notes stored in your phone's browser profile.
 
 ## Import
 
