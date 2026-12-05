@@ -52,6 +52,8 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.crypto.Cipher;
 import javax.crypto.SecretKeyFactory;
@@ -246,9 +248,26 @@ public final class DiaryActivity extends Activity {
         byte[] bytes;try(InputStream input=resolver.openInputStream(uri)){if(input==null)throw new Exception("Cannot open file");ByteArrayOutputStream output=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int n,total=0;while((n=input.read(buffer))!=-1){total+=n;if(total>MAX_FILE_BYTES)throw new Exception("File larger than 30 MB");output.write(buffer,0,n);}bytes=output.toByteArray();}
         String ext=extension(name);boolean text=ext.equals("json")||ext.equals("txt")||ext.equals("md")||ext.equals("markdown")||ext.equals("csv")||ext.equals("html")||ext.equals("htm")||ext.equals("xml")||ext.equals("yaml")||ext.equals("yml")||ext.equals("log")||mime.startsWith("text/");
         Note note=new Note();note.id=UUID.randomUUID().toString();note.title=stripExtension(name);note.created=System.currentTimeMillis();note.updated=note.created;note.sourceName=name;note.mime=mime;note.original=Base64.encodeToString(bytes,Base64.NO_WRAP);note.attachmentOnly=!text;
-        if(text){String raw=new String(bytes,StandardCharsets.UTF_8);note.text=raw;if(ext.equals("json")){try{Object json=new JSONTokener(raw).nextValue();note.text=json instanceof JSONObject?((JSONObject)json).toString(2):json instanceof JSONArray?((JSONArray)json).toString(2):raw;}catch(Exception ignored){}}}
+        if(text){String raw=new String(bytes,StandardCharsets.UTF_8);note.text=raw;if(ext.equals("html")||ext.equals("htm")||"text/html".equalsIgnoreCase(mime)){note.text=htmlToPlainText(raw);}else if(ext.equals("json")){try{Object json=new JSONTokener(raw).nextValue();if(json instanceof JSONObject&&extractKeepNote((JSONObject)json,note)){/* readable note fields already extracted */}else note.text=json instanceof JSONObject?((JSONObject)json).toString(2):json instanceof JSONArray?((JSONArray)json).toString(2):raw;}catch(Exception ignored){}}}
         else note.text=name+"\n\nThis format is saved as an encrypted attachment. Its contents are not searchable. Download the original file to open it in another app.";
         return note;
+    }
+
+    private boolean extractKeepNote(JSONObject json,Note note) {
+        JSONArray checklist=json.optJSONArray("listContent");
+        if(!json.has("textContent")&&checklist==null)return false;
+        String title=json.optString("title","").trim();
+        if(!title.isEmpty())note.title=title;
+        StringBuilder content=new StringBuilder();
+        String text=json.optString("textContent","");
+        if(!text.trim().isEmpty())content.append(looksLikeHtml(text)?htmlToPlainText(text):text.trim());
+        if(checklist!=null){for(int i=0;i<checklist.length();i++){JSONObject item=checklist.optJSONObject(i);if(item==null)continue;String itemText=item.optString("text","").trim();if(itemText.isEmpty())continue;if(content.length()>0)content.append('\n');content.append(item.optBoolean("isChecked",false)?"☑ ":"☐ ").append(itemText);}}
+        note.text=content.toString().trim();
+        return true;
+    }
+
+    private boolean looksLikeHtml(String value) {
+        return Pattern.compile("(?is)</?(?:html|body|p|div|br|span|ul|ol|li|b|strong|i|em|a)\\b[^>]*>").matcher(value).find();
     }
 
     private void importFolder(Uri tree) {
@@ -303,6 +322,43 @@ public final class DiaryActivity extends Activity {
     private String getDisplayName(Uri uri){try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst())return c.getString(0);}return "Imported note";}
     private String extension(String name){int p=name.lastIndexOf('.');return p<0?"":name.substring(p+1).toLowerCase(Locale.ROOT);}
     private String stripExtension(String name){int p=name.lastIndexOf('.');return p>0?name.substring(0,p):name;}
+
+    private String htmlToPlainText(String html) {
+        String source=html==null?"":html;
+        Matcher body=Pattern.compile("(?is)<body\\b[^>]*>(.*?)</body\\s*>").matcher(source);
+        if(body.find())source=body.group(1);
+        source=source.replaceAll("(?is)<!--.*?-->","");
+        source=removeElementBlocks(source,"script|style|head|svg|noscript|template|iframe|object");
+        source=removeHiddenBlocks(source);
+        source=removeExportMetadata(source);
+        source=source.replaceAll("(?is)<(meta|link|base|input|source|img)\\b[^>]*>","");
+        String plain=android.text.Html.fromHtml(source,android.text.Html.FROM_HTML_MODE_COMPACT).toString();
+        plain=plain.replace('\r','\n').replace('\u00a0',' ').replaceAll("[\\u200B-\\u200D\\uFEFF]","");
+        plain=plain.replaceAll("[ \\t]+\\n","\n").replaceAll("\\n[ \\t]+","\n").replaceAll("\\n{3,}","\n\n");
+        return plain.trim();
+    }
+
+    private String removeElementBlocks(String html,String names) {
+        Pattern pattern=Pattern.compile("(?is)<("+names+")\\b[^>]*>.*?</\\1\\s*>");
+        String value=html;Matcher matcher=pattern.matcher(value);int passes=0;
+        while(matcher.find()&&passes++<20){value=matcher.replaceAll("");matcher=pattern.matcher(value);}
+        return value;
+    }
+
+    private String removeHiddenBlocks(String html) {
+        Pattern pattern=Pattern.compile("(?is)<([a-z][a-z0-9:-]*)\\b(?=[^>]*(?:\\shidden(?:\\s|=|>)|aria-hidden\\s*=\\s*['\\\"]true['\\\"]|style\\s*=\\s*['\\\"][^'\\\"]*(?:display\\s*:\\s*none|visibility\\s*:\\s*hidden)[^'\\\"]*['\\\"])[^>]*)>.*?</\\1\\s*>");
+        String value=html;Matcher matcher=pattern.matcher(value);int passes=0;
+        while(matcher.find()&&passes++<20){value=matcher.replaceAll("");matcher=pattern.matcher(value);}
+        return value;
+    }
+
+    private String removeExportMetadata(String html) {
+        String markers="metadata|note[-_ ]?(meta|info|footer)|timestamp|created[-_ ]?(date|time)|modified[-_ ]?(date|time)|updated[-_ ]?(date|time)|labels?|export[-_ ]?info|note[-_ ]?id|uuid";
+        Pattern pattern=Pattern.compile("(?is)<([a-z][a-z0-9:-]*)\\b(?=[^>]*(?:class|id)\\s*=\\s*['\\\"][^'\\\"]*(?:"+markers+")[^'\\\"]*['\\\"])[^>]*>.*?</\\1\\s*>");
+        String value=html;Matcher matcher=pattern.matcher(value);int passes=0;
+        while(matcher.find()&&passes++<20){value=matcher.replaceAll("");matcher=pattern.matcher(value);}
+        return value;
+    }
 
     private void createVault(String pass)throws Exception{byte[] salt=new byte[16];new SecureRandom().nextBytes(salt);SecretKeySpec fresh=derive(pass,salt);Encrypted verifier=encrypt("DIARY_PRIVATE_V1".getBytes(StandardCharsets.UTF_8),fresh);preferences.edit().putString("salt",Base64.encodeToString(salt,Base64.NO_WRAP)).putString("verifierIv",Base64.encodeToString(verifier.iv,Base64.NO_WRAP)).putString("verifierCipher",Base64.encodeToString(verifier.ciphertext,Base64.NO_WRAP)).apply();key=fresh;}
     private void unlockVault(String pass)throws Exception{byte[] salt=Base64.decode(preferences.getString("salt",""),Base64.DEFAULT);SecretKeySpec candidate=derive(pass,salt);Encrypted verifier=new Encrypted(Base64.decode(preferences.getString("verifierIv",""),Base64.DEFAULT),Base64.decode(preferences.getString("verifierCipher",""),Base64.DEFAULT));if(!"DIARY_PRIVATE_V1".equals(new String(decrypt(verifier,candidate),StandardCharsets.UTF_8)))throw new Exception("That passphrase did not unlock this notebook.");key=candidate;}
