@@ -270,6 +270,27 @@ public final class DiaryActivity extends Activity {
         return Pattern.compile("(?is)</?(?:html|body|p|div|br|span|ul|ol|li|b|strong|i|em|a)\\b[^>]*>").matcher(value).find();
     }
 
+    private boolean normalizeImportedNote(Note note) {
+        boolean changed=false;
+        String ext=extension(note.sourceName==null?"":note.sourceName);
+        if((ext.equals("html")||ext.equals("htm"))&&looksLikeHtml(note.text==null?"":note.text)){
+            String clean=htmlToPlainText(note.text);
+            if(!clean.equals(note.text)){note.text=clean;changed=true;}
+        } else if(ext.equals("json")&&note.original!=null){
+            try {
+                String raw=new String(Base64.decode(note.original,Base64.DEFAULT),StandardCharsets.UTF_8);
+                JSONObject keep=new JSONObject(raw);
+                String oldTitle=note.title,oldText=note.text;
+                if(extractKeepNote(keep,note)&&(!equals(oldTitle,note.title)||!equals(oldText,note.text)))changed=true;
+            } catch(Exception ignored) { }
+        }
+        return changed;
+    }
+
+    private boolean equals(String first,String second) {
+        return first==null?second==null:first.equals(second);
+    }
+
     private void importFolder(Uri tree) {
         try{getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
         progressDialog=new ProgressDialog(this);progressDialog.setTitle("Reading folder");progressDialog.setMessage("Finding files…");progressDialog.setIndeterminate(true);progressDialog.setCancelable(false);progressDialog.show();
@@ -401,7 +422,7 @@ public final class DiaryActivity extends Activity {
         @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){}
         void write(Note note,SecretKeySpec secret){try{writeEncrypted(note.id,note.updated,encrypt(note.toJson().toString().getBytes(StandardCharsets.UTF_8),secret));}catch(Exception e){runOnUiThread(()->Toast.makeText(DiaryActivity.this,"Could not save note",Toast.LENGTH_LONG).show());}}
         void writeEncrypted(String id,long updated,Encrypted encrypted){SQLiteDatabase db=getWritableDatabase();ContentValues values=new ContentValues();values.put("id",id);values.put("updated",updated);values.put("iv",encrypted.iv);values.put("ciphertext",encrypted.ciphertext);db.insertWithOnConflict("notes",null,values,SQLiteDatabase.CONFLICT_REPLACE);}
-        ArrayList<Note> readAll(SecretKeySpec secret){ArrayList<Note> out=new ArrayList<>();if(secret==null)return out;try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes",null)){while(c.moveToNext()){try{Encrypted e=new Encrypted(c.getBlob(2),c.getBlob(3));out.add(Note.fromJson(c.getString(0),c.getLong(1),new String(decrypt(e,secret),StandardCharsets.UTF_8)));}catch(Exception ignored){}}}return out;}
+        ArrayList<Note> readAll(SecretKeySpec secret){ArrayList<Note> out=new ArrayList<>();if(secret==null)return out;try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes",null)){while(c.moveToNext()){try{Encrypted e=new Encrypted(c.getBlob(2),c.getBlob(3));out.add(Note.fromJson(c.getString(0),c.getLong(1),new String(decrypt(e,secret),StandardCharsets.UTF_8)));}catch(Exception ignored){}}}for(Note note:out){if(normalizeImportedNote(note)){note.updated=System.currentTimeMillis();write(note,secret);}}return out;}
         ArrayList<EncryptedRow> rawRows(){ArrayList<EncryptedRow> out=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes",null)){while(c.moveToNext())out.add(new EncryptedRow(c.getString(0),c.getLong(1),new Encrypted(c.getBlob(2),c.getBlob(3))));}return out;}
         void delete(String id){getWritableDatabase().delete("notes","id=?",new String[]{id});}
         int count(){try(Cursor c=getReadableDatabase().rawQuery("SELECT COUNT(*) FROM notes",null)){return c.moveToFirst()?c.getInt(0):0;}}
