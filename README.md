@@ -7,7 +7,7 @@ Diary is a standalone Android app for private notes. The APK contains the app; u
 - The app requests no internet permission. Notes are encrypted before being written to the app's private SQLite database.
 - AES-GCM encrypts note contents. A passphrase-derived key uses PBKDF2-SHA-256 and is kept in memory only while unlocked.
 - Android's system document picker reads files you choose. Imported originals are encrypted with the note.
-- JSON, TXT, Markdown, CSV, HTML, XML, YAML, and log files are readable and searchable. Other formats are stored as encrypted attachments; they are not text-indexed.
+- JSON, TXT, Markdown, CSV, HTML, XML, YAML, and log files are readable and searchable. Google Keep JSON imports use the note title, text, and checklist items; export metadata is omitted. HTML imports show readable body text only: tags, scripts, styles, hidden sections, and common export metadata are discarded. No note text is summarized or rewritten. Original HTML/JSON stays encrypted as a recovery attachment. Other formats are stored as encrypted attachments; they are not text-indexed.
 - Make an encrypted backup regularly. Android can erase app storage when the app is uninstalled or device data is cleared. The passphrase cannot be reset.
 
 ## Build and install
