@@ -34,12 +34,42 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build offline APK
-        run: gradle --no-daemon -p native assembleDebug
+      - name: Configure persistent APK signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.DIARY_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.DIARY_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.DIARY_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.DIARY_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/diary-release-key.jks"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            echo "DIARY_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "DIARY_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "DIARY_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "DIARY_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Stable signing secrets are not configured; this debug APK cannot update an already installed build without uninstalling it."
+          fi
+      - name: Build persistently signed APK
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          gradle --no-daemon -p native assembleRelease
+          mkdir -p dist
+          cp native/app/build/outputs/apk/release/app-release.apk dist/Diary.apk
+      - name: Build temporary debug APK
+        if: steps.signing.outputs.configured != 'true'
+        run: |
+          gradle --no-daemon -p native assembleDebug
+          mkdir -p dist
+          cp native/app/build/outputs/apk/debug/app-debug.apk dist/Diary.apk
       - name: Save APK
         uses: actions/upload-artifact@v4
         with:
           name: diary-android-apk
-          path: native/app/build/outputs/apk/debug/app-debug.apk
+          path: dist/Diary.apk
           if-no-files-found: error
           retention-days: 90
