@@ -116,6 +116,7 @@ public final class DiaryActivity extends Activity {
     private AlertDialog recordingDialog;
     private TextView recordingStatus;
     private Button stopRecordingButton;
+    private byte[] pendingBackup;
     private Uri pendingBackupUri;
 
     @Override public void onCreate(Bundle state) {
