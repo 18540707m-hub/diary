@@ -1,0 +1,12 @@
+{
+  "name": "Diary — private notebook",
+  "short_name": "Diary",
+  "description": "An encrypted notebook that stays on this device.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f1eb",
+  "theme_color": "#f4f1eb",
+  "orientation": "portrait-primary",
+  "icons": []
+}
