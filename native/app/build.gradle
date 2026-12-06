@@ -25,6 +25,7 @@ android {
         if (hasStableSigning) {
             diaryStable {
                 storeFile file(System.getenv('DIARY_KEYSTORE_PATH'))
+                storeType 'JKS'
                 storePassword System.getenv('DIARY_KEYSTORE_PASSWORD')
                 keyAlias System.getenv('DIARY_KEY_ALIAS')
                 keyPassword System.getenv('DIARY_KEY_PASSWORD')
