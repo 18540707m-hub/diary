@@ -59,17 +59,21 @@ jobs:
         run: |
           gradle --no-daemon -p native assembleRelease
           mkdir -p dist
-          cp native/app/build/outputs/apk/release/app-release.apk dist/Diary-1.1.2.apk
+          cp native/app/build/outputs/apk/stable/release/app-stable-release.apk dist/Diary-1.1.2.apk
+          cp native/app/build/outputs/apk/recovery/release/app-recovery-release.apk dist/Diary-1.1.2-Restore-Check.apk
       - name: Build temporary debug APK
         if: steps.signing.outputs.configured != 'true'
         run: |
           gradle --no-daemon -p native assembleDebug
           mkdir -p dist
-          cp native/app/build/outputs/apk/debug/app-debug.apk dist/Diary-1.1.2.apk
+          cp native/app/build/outputs/apk/stable/debug/app-stable-debug.apk dist/Diary-1.1.2.apk
+          cp native/app/build/outputs/apk/recovery/debug/app-recovery-debug.apk dist/Diary-1.1.2-Restore-Check.apk
       - name: Save APK
         uses: actions/upload-artifact@v4
         with:
-          name: diary-android-apk-v1.1.2
-          path: dist/Diary-1.1.2.apk
+          name: diary-android-apk-v1.1.2-with-restore-check
+          path: |
+            dist/Diary-1.1.2.apk
+            dist/Diary-1.1.2-Restore-Check.apk
           if-no-files-found: error
           retention-days: 90
