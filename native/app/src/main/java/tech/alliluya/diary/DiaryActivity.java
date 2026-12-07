@@ -17,6 +17,7 @@ import android.media.MediaPlayer;
 import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
@@ -91,13 +92,14 @@ public final class DiaryActivity extends Activity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final ArrayList<Note> notes = new ArrayList<>();
-    private final ArrayList<Note> visibleNotes = new ArrayList<>();
+    private final ArrayList<NoteSummary> notes = new ArrayList<>();
+    private final ArrayList<NoteSummary> visibleNotes = new ArrayList<>();
     private Database database;
     private SharedPreferences preferences;
     private SecretKey key;
     private LinearLayout root;
     private Note selected;
+    private int homeLoadToken = 0;
     private EditText titleInput;
     private EditText bodyInput;
     private TextView saveLabel;
@@ -146,14 +148,14 @@ public final class DiaryActivity extends Activity {
 
     private void showHome() {
         selected = null;
-        notes.clear(); notes.addAll(database.readAll(key));
+        notes.clear();
         root = baseLayout();
         LinearLayout page = column(); page.setPadding(dp(20), dp(20), dp(20), dp(10)); root.addView(page, new LinearLayout.LayoutParams(-1, -1));
         LinearLayout header = row(); header.setGravity(Gravity.CENTER_VERTICAL);
         TextView logo = text("Diary", 30, INK, Typeface.NORMAL); logo.setTypeface(Typeface.SERIF, Typeface.NORMAL); header.addView(logo, new LinearLayout.LayoutParams(0, -2, 1));page.addView(header);
         page.addView(label("LOCAL · ENCRYPTED · NO APP PASSWORD", 10, MUTED, Typeface.BOLD));
-        countLabel = text(notes.size() + (notes.size() == 1 ? " note" : " notes"), 12, MUTED, Typeface.NORMAL); countLabel.setPadding(0, dp(9), 0, dp(15)); page.addView(countLabel);
-        searchInput = edit("Search your notes", false); page.addView(searchInput, fullWidth());
+        countLabel = text(database.count() + (database.count() == 1 ? " note" : " notes"), 12, MUTED, Typeface.NORMAL); countLabel.setPadding(0, dp(9), 0, dp(15)); page.addView(countLabel);
+        searchInput = edit("Search titles and previews", false); page.addView(searchInput, fullWidth());
         LinearLayout buttons = row(); buttons.setPadding(0, dp(10), 0, dp(6));
         Button add = button("New note", true); Button voice = button("Record voice", false);
         buttons.addView(add,new LinearLayout.LayoutParams(0,dp(46),1));LinearLayout.LayoutParams voiceLp=new LinearLayout.LayoutParams(0,dp(46),1);voiceLp.leftMargin=dp(8);buttons.addView(voice,voiceLp);page.addView(buttons);
@@ -164,17 +166,36 @@ public final class DiaryActivity extends Activity {
         adapter = new NoteAdapter(); list.setAdapter(adapter);
         LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(-1, 0, 1); listLp.topMargin=dp(12); page.addView(list,listLp);
         list.setOnItemClickListener((parent,view,position,id)->openEditor(visibleNotes.get(position)));
-        add.setOnClickListener(v -> { Note note=new Note();note.id=UUID.randomUUID().toString();note.created=System.currentTimeMillis();note.updated=note.created;note.title="";note.text="";notes.add(0,note);database.write(note,key);openEditor(note); });
+        add.setOnClickListener(v -> { Note note=new Note();note.id=UUID.randomUUID().toString();note.created=System.currentTimeMillis();note.updated=note.created;note.title="";note.text="";worker.execute(()->database.write(note,key));showEditor(note); });
         voice.setOnClickListener(v->requestVoiceRecording());
         importFiles.setOnClickListener(v -> { Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("*/*");intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);launchPicker(intent,REQ_FILES); });
         importFolder.setOnClickListener(v -> { Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);launchPicker(intent,REQ_FOLDER); });
         backup.setOnClickListener(v -> saveBackup());restore.setOnClickListener(v->openBackup());analysisExport.setOnClickListener(v->confirmDiaryExport());
         searchInput.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){refreshVisible();}public void afterTextChanged(Editable e){}});
         refreshVisible();
+        loadHomeSummaries(root);
     }
 
-    private void openEditor(Note note) {
-        saveSelected(); selected=note; root=baseLayout();
+    private void openEditor(NoteSummary summary) {
+        saveSelected();
+        selected = null;
+        LinearLayout placeholder = baseLayout();
+        placeholder.setGravity(Gravity.CENTER);
+        placeholder.addView(text("Opening note…", 16, MUTED, Typeface.NORMAL));
+        worker.execute(() -> {
+            Note note = database.readById(summary.id, key);
+            runOnUiThread(() -> {
+                if (root != placeholder) return;
+                if (note == null) {
+                    Toast.makeText(this, "This note could not be decrypted. Its stored data has been left untouched.", Toast.LENGTH_LONG).show();
+                    showHome();
+                } else showEditor(note);
+            });
+        });
+    }
+
+    private void showEditor(Note note) {
+        selected = note; root=baseLayout();
         LinearLayout page=column();page.setPadding(dp(20),dp(18),dp(20),dp(14));root.addView(page,new LinearLayout.LayoutParams(-1,-1));
         LinearLayout bar=row();bar.setGravity(Gravity.CENTER_VERTICAL);Button back=button("‹  Notes",false);bar.addView(back,new LinearLayout.LayoutParams(0,dp(42),1));Button delete=button("Delete",false);bar.addView(delete);page.addView(bar);
         TextView metadata=label((note.sourceName==null||note.sourceName.isEmpty()?"PRIVATE NOTE":"IMPORTED · "+note.sourceName)+"   ·   "+DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(note.updated)),10,MUTED,Typeface.NORMAL);metadata.setPadding(0,dp(11),0,dp(8));page.addView(metadata);
@@ -182,29 +203,64 @@ public final class DiaryActivity extends Activity {
         bodyInput=edit(note.attachmentOnly?"This file is saved as an encrypted attachment.":"Start writing…",false);bodyInput.setGravity(Gravity.TOP|Gravity.START);bodyInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);bodyInput.setTypeface(Typeface.SERIF);bodyInput.setTextSize(16);bodyInput.setPadding(dp(2),dp(15),dp(2),dp(15));bodyInput.setMinLines(10);bodyInput.setText(note.text==null?"":note.text);bodyInput.setEnabled(!note.attachmentOnly);LinearLayout.LayoutParams bodyLp=new LinearLayout.LayoutParams(-1,0,1);bodyLp.topMargin=dp(8);page.addView(bodyInput,bodyLp);
         LinearLayout footer=row();footer.setGravity(Gravity.CENTER_VERTICAL);saveLabel=text("Saved on this device",10,MUTED,Typeface.NORMAL);footer.addView(saveLabel,new LinearLayout.LayoutParams(0,-2,1));if(note.mime!=null&&note.mime.startsWith("audio/")){Button play=button("Play recording",false);footer.addView(play);play.setOnClickListener(v->playAudio(note));}Button original=button("Download original",false);original.setVisibility(note.original==null?View.GONE:View.VISIBLE);footer.addView(original);page.addView(footer);
         back.setOnClickListener(v->{saveSelected();showHome();});delete.setOnClickListener(v->confirmDelete(note));original.setOnClickListener(v->saveOriginal(note));
-        TextWatcher watcher=new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){if(selected==null)return;selected.title=titleInput.getText().toString();selected.text=bodyInput.getText().toString();selected.updated=System.currentTimeMillis();saveLabel.setText("Saving…");if(saveRunnable!=null)handler.removeCallbacks(saveRunnable);saveRunnable=()->{if(selected!=null&&selected.id.equals(note.id)){database.write(selected,key);saveLabel.setText("Saved on this device");}};handler.postDelayed(saveRunnable,650);}public void afterTextChanged(Editable e){}};
+        TextWatcher watcher=new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){if(selected==null)return;selected.title=titleInput.getText().toString();selected.text=bodyInput.getText().toString();selected.updated=System.currentTimeMillis();updateSummary(selected);saveLabel.setText("Saving…");if(saveRunnable!=null)handler.removeCallbacks(saveRunnable);saveRunnable=()->{if(selected!=null&&selected.id.equals(note.id))saveSelected();};handler.postDelayed(saveRunnable,650);}public void afterTextChanged(Editable e){}};
         titleInput.addTextChangedListener(watcher);bodyInput.addTextChangedListener(watcher);titleInput.setSelection(titleInput.length());
     }
 
     private void saveSelected() {
         if(saveRunnable!=null)handler.removeCallbacks(saveRunnable);
-        if(selected!=null&&key!=null){if(titleInput!=null&&bodyInput!=null&&!selected.attachmentOnly){selected.title=titleInput.getText().toString();selected.text=bodyInput.getText().toString();}selected.updated=System.currentTimeMillis();database.write(selected,key);}
+        if(selected!=null&&key!=null){
+            if(titleInput!=null&&bodyInput!=null&&!selected.attachmentOnly){selected.title=titleInput.getText().toString();selected.text=bodyInput.getText().toString();}
+            selected.updated=System.currentTimeMillis();
+            Note snapshot=copyNote(selected); SecretKey saveKey=key;
+            worker.execute(()->database.write(snapshot,saveKey));
+            updateSummary(selected);
+        }
         saveRunnable=null;
     }
 
+    private Note copyNote(Note source) {
+        Note copy=new Note();copy.id=source.id;copy.title=source.title;copy.text=source.text;copy.sourceName=source.sourceName;copy.mime=source.mime;copy.original=source.original;copy.created=source.created;copy.updated=source.updated;copy.attachmentOnly=source.attachmentOnly;return copy;
+    }
+
     private void confirmDelete(Note note) {
-        new AlertDialog.Builder(this).setTitle("Delete this note?").setMessage("It will be removed from this phone. This cannot be undone.").setNegativeButton("Keep",null).setPositiveButton("Delete",(d,w)->{database.delete(note.id);notes.remove(note);selected=null;showHome();}).show();
+        new AlertDialog.Builder(this).setTitle("Delete this note?").setMessage("It will be removed from this phone. This cannot be undone.").setNegativeButton("Keep",null).setPositiveButton("Delete",(d,w)->{if(saveRunnable!=null)handler.removeCallbacks(saveRunnable);saveRunnable=null;worker.execute(()->database.delete(note.id));notes.removeIf(item->item.id.equals(note.id));selected=null;showHome();}).show();
     }
 
     private void refreshVisible() {
         if(adapter==null)return;visibleNotes.clear();String q=searchInput==null?"":searchInput.getText().toString().trim().toLowerCase(Locale.ROOT);
-        for(Note note:notes){String hay=((note.title==null?"":note.title)+" "+(note.text==null?"":note.text)).toLowerCase(Locale.ROOT);if(q.isEmpty()||hay.contains(q))visibleNotes.add(note);}
-        visibleNotes.sort((a,b)->Long.compare(b.updated,a.updated));adapter.notifyDataSetChanged();if(countLabel!=null)countLabel.setText(notes.size()+ (notes.size()==1?" note":" notes")+" · stored only on this phone");
+        for(NoteSummary note:notes){String hay=((note.title==null?"":note.title)+" "+(note.preview==null?"":note.preview)+" "+(note.sourceName==null?"":note.sourceName)).toLowerCase(Locale.ROOT);if(q.isEmpty()||hay.contains(q))visibleNotes.add(note);}
+        visibleNotes.sort((a,b)->Long.compare(b.updated,a.updated));adapter.notifyDataSetChanged();if(countLabel!=null)countLabel.setText(notes.size()+ (notes.size()==1?" note":" notes")+" · search covers titles and previews");
+    }
+
+    private void loadHomeSummaries(LinearLayout home) {
+        final int token=++homeLoadToken; SecretKey loadKey=key;
+        worker.execute(()->{
+            ArrayList<NoteSummary> summaries=database.readSummaries(loadKey);
+            int storedCount=database.count();
+            runOnUiThread(()->{
+                if(root!=home||token!=homeLoadToken)return;
+                notes.clear();notes.addAll(summaries);
+                if(countLabel!=null)countLabel.setText(storedCount+(storedCount==1?" note":" notes")+" · stored only on this phone");
+                refreshVisible();
+                if(summaries.size()<storedCount)Toast.makeText(this,"Some notes could not be decrypted; stored rows were preserved.",Toast.LENGTH_LONG).show();
+            });
+        });
+    }
+
+    private void updateSummary(Note note) {
+        if(note==null)return;
+        NoteSummary summary=null;
+        for(NoteSummary item:notes)if(item.id.equals(note.id)){summary=item;break;}
+        if(summary==null){summary=new NoteSummary();summary.id=note.id;notes.add(0,summary);}
+        summary.title=note.title;summary.preview=note.text==null?"":note.text.substring(0,Math.min(400,note.text.length()));
+        summary.sourceName=note.sourceName;summary.mime=note.mime;summary.updated=note.updated;
+        if(adapter!=null)refreshVisible();
     }
 
     private void importUris(List<Uri> uris) {
         if(uris.isEmpty())return;SecretKey importKey=key;progressDialog=new ProgressDialog(this);progressDialog.setTitle("Importing privately");progressDialog.setMessage("Encrypting files on this phone…");progressDialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progressDialog.setMax(uris.size());progressDialog.setProgress(0);progressDialog.setCancelable(false);progressDialog.show();
-        worker.execute(()->{int success=0,failed=0,index=0;for(Uri uri:uris){try{Note note=readFile(uri);Encrypted encrypted=encrypt(note.toJson().toString().getBytes(StandardCharsets.UTF_8),importKey);database.writeEncrypted(note.id,note.updated,encrypted);success++;}catch(Exception e){failed++;}index++;final int current=index;runOnUiThread(()->{if(progressDialog!=null)progressDialog.setProgress(current);});}final int good=success,bad=failed;runOnUiThread(()->{if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}if(key==importKey){notes.clear();notes.addAll(database.readAll(key));refreshVisible();Toast.makeText(this,good+" files imported"+(bad>0?" · "+bad+" failed":""),Toast.LENGTH_LONG).show();}});});
+        worker.execute(()->{int success=0,failed=0,index=0;for(Uri uri:uris){try{Note note=readFile(uri);Encrypted encrypted=encrypt(note.toJson().toString().getBytes(StandardCharsets.UTF_8),importKey);database.writeEncrypted(note.id,note.updated,encrypted);success++;}catch(Exception e){failed++;}index++;final int current=index;runOnUiThread(()->{if(progressDialog!=null)progressDialog.setProgress(current);});}final int good=success,bad=failed;runOnUiThread(()->{if(progressDialog!=null){progressDialog.dismiss();progressDialog=null;}if(key==importKey){loadHomeSummaries(root);Toast.makeText(this,good+" files imported"+(bad>0?" · "+bad+" failed":""),Toast.LENGTH_LONG).show();}});});
     }
 
     private Note readFile(Uri uri) throws Exception {
@@ -273,8 +329,60 @@ public final class DiaryActivity extends Activity {
     private void requestVoiceRecording(){if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},REQ_MIC_PERMISSION);return;}showRecordingDialog();}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grantResults){super.onRequestPermissionsResult(request,permissions,grantResults);if(request==REQ_MIC_PERMISSION&&grantResults.length>0&&grantResults[0]==PackageManager.PERMISSION_GRANTED)showRecordingDialog();else if(request==REQ_MIC_PERMISSION)Toast.makeText(this,"Microphone access was not granted.",Toast.LENGTH_SHORT).show();}
     private void showRecordingDialog(){recordingStatus=text("Ready. Recording stays on this phone.",14,INK,Typeface.NORMAL);recordingStatus.setPadding(dp(20),dp(16),dp(20),dp(16));recordingDialog=new AlertDialog.Builder(this).setTitle("Voice note").setView(recordingStatus).setNegativeButton("Cancel",(d,w)->stopRecorderQuietly()).setPositiveButton("Start recording",null).setNeutralButton("Stop & save",null).create();recordingDialog.setOnShowListener(d->{Button start=recordingDialog.getButton(AlertDialog.BUTTON_POSITIVE);Button stop=recordingDialog.getButton(AlertDialog.BUTTON_NEUTRAL);stop.setEnabled(false);start.setOnClickListener(v->startRecording());stop.setOnClickListener(v->finishRecording());});recordingDialog.show();}
-    private void startRecording(){try{recordingFile=File.createTempFile("diary-voice-",".m4a",getCacheDir());recorder=new MediaRecorder();recorder.setAudioSource(MediaRecorder.AudioSource.MIC);recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);recorder.setAudioSamplingRate(44100);recorder.setAudioEncodingBitRate(96000);recorder.setMaxDuration(MAX_RECORDING_MS);recorder.setOutputFile(recordingFile.getAbsolutePath());recorder.setOnInfoListener((mr,what,extra)->{if(what==MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED)finishRecording();});recorder.prepare();recorder.start();recordingStatus.setText("Recording… up to 15 minutes");recordingDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);recordingDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);}catch(Exception e){stopRecorderQuietly();Toast.makeText(this,"Could not start recording.",Toast.LENGTH_LONG).show();}}
-    private void finishRecording(){if(recorder==null)return;try{recorder.stop();}catch(Exception ignored){}try{recorder.release();}catch(Exception ignored){}recorder=null;if(recordingDialog!=null){recordingDialog.dismiss();recordingDialog=null;}if(recordingFile==null||!recordingFile.exists()||recordingFile.length()<512){if(recordingFile!=null)recordingFile.delete();recordingFile=null;Toast.makeText(this,"Recording was too short to save.",Toast.LENGTH_SHORT).show();return;}try{byte[] bytes;try(FileInputStream in=new FileInputStream(recordingFile)){bytes=readAll(in,MAX_FILE_BYTES);}Note note=new Note();note.id=UUID.randomUUID().toString();note.created=note.updated=System.currentTimeMillis();note.title="Voice note · "+DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(note.created));note.text="Voice recording · tap Play to listen";note.sourceName="voice-note.m4a";note.mime="audio/mp4";note.original=Base64.encodeToString(bytes,Base64.NO_WRAP);note.attachmentOnly=true;database.write(note,key);notes.add(0,note);refreshVisible();recordingFile.delete();recordingFile=null;Toast.makeText(this,"Voice note saved on this phone.",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"Could not save recording.",Toast.LENGTH_LONG).show();}}
+    private void startRecording(){
+        try{
+            if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestVoiceRecording();return;}
+            recordingFile=File.createTempFile("diary-voice-",".m4a",getCacheDir());
+            recorder=Build.VERSION.SDK_INT>=Build.VERSION_CODES.S?new MediaRecorder(this):new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(44100);
+            recorder.setAudioEncodingBitRate(96000);
+            recorder.setMaxDuration(MAX_RECORDING_MS);
+            recorder.setOutputFile(recordingFile.getAbsolutePath());
+            recorder.setOnInfoListener((mr,what,extra)->{if(what==MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED)handler.post(this::finishRecording);});
+            recorder.prepare();recorder.start();
+            recordingStatus.setText("Recording… up to 15 minutes");
+            recordingDialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            recordingDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+        }catch(Exception e){stopRecorderQuietly();Toast.makeText(this,"Could not start recording. Check microphone permission and try again.",Toast.LENGTH_LONG).show();}
+    }
+    private void finishRecording(){
+        if(recorder==null)return;
+        MediaRecorder active=recorder;recorder=null;
+        boolean stopped=true;
+        try{active.stop();}catch(Exception e){stopped=false;}
+        try{active.release();}catch(Exception ignored){}
+        if(recordingDialog!=null){recordingDialog.dismiss();recordingDialog=null;}
+        File completed=recordingFile;recordingFile=null;
+        if(!stopped||completed==null||!completed.exists()||completed.length()<512){
+            if(completed!=null)completed.delete();
+            Toast.makeText(this,"Recording was too short or could not be finalized.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        SecretKey saveKey=key;
+        Toast.makeText(this,"Saving encrypted voice note…",Toast.LENGTH_SHORT).show();
+        worker.execute(()->{
+            Note note=new Note();boolean saved=false;
+            try{
+                byte[] bytes;
+                try(FileInputStream in=new FileInputStream(completed)){bytes=readAll(in,MAX_FILE_BYTES);}
+                note.id=UUID.randomUUID().toString();note.created=note.updated=System.currentTimeMillis();
+                note.title="Voice note · "+DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(note.created));
+                note.text="Voice recording · tap Play to listen";note.sourceName="voice-note.m4a";note.mime="audio/mp4";
+                note.original=Base64.encodeToString(bytes,Base64.NO_WRAP);note.attachmentOnly=true;
+                Encrypted encrypted=encrypt(note.toJson().toString().getBytes(StandardCharsets.UTF_8),saveKey);
+                database.writeEncrypted(note.id,note.updated,encrypted);saved=true;
+            }catch(Exception e){android.util.Log.e("Diary","Voice note could not be saved",e);}
+            if(saved)completed.delete();
+            final boolean success=saved;final Note savedNote=note;
+            runOnUiThread(()->{
+                if(success){updateSummary(savedNote);Toast.makeText(this,"Voice note saved on this phone.",Toast.LENGTH_SHORT).show();}
+                else Toast.makeText(this,"Could not save the recording. Its temporary file was kept in app cache.",Toast.LENGTH_LONG).show();
+            });
+        });
+    }
     private void stopRecorderQuietly(){if(recorder!=null){try{recorder.stop();}catch(Exception ignored){}try{recorder.release();}catch(Exception ignored){}recorder=null;}if(recordingFile!=null){recordingFile.delete();recordingFile=null;}if(recordingDialog!=null&&recordingDialog.isShowing()){recordingDialog.dismiss();recordingDialog=null;}}
     private void playAudio(Note note){File playback=null;try{if(mediaPlayer!=null){mediaPlayer.stop();mediaPlayer.release();mediaPlayer=null;}playback=File.createTempFile("diary-play-",".m4a",getCacheDir());byte[] data=Base64.decode(note.original,Base64.DEFAULT);try(FileOutputStream out=new FileOutputStream(playback)){out.write(data);}mediaPlayer=new MediaPlayer();File cleanup=playback;mediaPlayer.setDataSource(playback.getAbsolutePath());mediaPlayer.setOnCompletionListener(mp->{try{mp.release();}catch(Exception ignored){}mediaPlayer=null;cleanup.delete();});mediaPlayer.prepare();mediaPlayer.start();Toast.makeText(this,"Playing voice note",Toast.LENGTH_SHORT).show();}catch(Exception e){if(playback!=null)playback.delete();Toast.makeText(this,"Could not play recording.",Toast.LENGTH_LONG).show();}}
 
@@ -397,7 +505,11 @@ public final class DiaryActivity extends Activity {
         @Override public int getCount(){return visibleNotes.size();}
         @Override public Object getItem(int p){return visibleNotes.get(p);}
         @Override public long getItemId(int p){return p;}
-        @Override public View getView(int position,View convert,android.view.ViewGroup parent){LinearLayout cell=convert instanceof LinearLayout?(LinearLayout)convert:column();cell.setPadding(dp(8),dp(12),dp(8),dp(12));if(!(convert instanceof LinearLayout)){TextView title=text("",17,INK,Typeface.NORMAL);title.setTypeface(Typeface.SERIF);title.setTag("title");cell.addView(title);TextView preview=text("",12,MUTED,Typeface.NORMAL);preview.setMaxLines(2);preview.setTag("preview");LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(5);cell.addView(preview,p);TextView date=text("",10,MUTED,Typeface.NORMAL);date.setTag("date");p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(6);cell.addView(date,p);}Note note=visibleNotes.get(position);((TextView)cell.getChildAt(0)).setText(note.title==null||note.title.isEmpty()?"Untitled note":note.title);((TextView)cell.getChildAt(1)).setText(note.text==null?"":note.text);((TextView)cell.getChildAt(2)).setText(DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(note.updated))+(note.sourceName==null?"":"   ·   IMPORTED"));return cell;}
+        @Override public View getView(int position,View convert,android.view.ViewGroup parent){LinearLayout cell=convert instanceof LinearLayout?(LinearLayout)convert:column();cell.setPadding(dp(8),dp(12),dp(8),dp(12));if(!(convert instanceof LinearLayout)){TextView title=text("",17,INK,Typeface.NORMAL);title.setTypeface(Typeface.SERIF);title.setTag("title");cell.addView(title);TextView preview=text("",12,MUTED,Typeface.NORMAL);preview.setMaxLines(2);preview.setTag("preview");LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(5);cell.addView(preview,p);TextView date=text("",10,MUTED,Typeface.NORMAL);date.setTag("date");p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(6);cell.addView(date,p);}NoteSummary note=visibleNotes.get(position);((TextView)cell.getChildAt(0)).setText(note.title==null||note.title.isEmpty()?"Untitled note":note.title);((TextView)cell.getChildAt(1)).setText(note.preview==null?"":note.preview);((TextView)cell.getChildAt(2)).setText(DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(note.updated))+(note.sourceName==null||note.sourceName.isEmpty()?"":"   ·   IMPORTED"));return cell;}
+    }
+
+    private static final class NoteSummary {
+        String id,title,preview,sourceName,mime;long updated;
     }
 
     private static final class Note {
@@ -413,7 +525,29 @@ public final class DiaryActivity extends Activity {
         @Override public void onCreate(SQLiteDatabase db){db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, updated INTEGER NOT NULL, iv BLOB NOT NULL, ciphertext BLOB NOT NULL)");}
         @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){}
         void write(Note note,SecretKey secret){try{writeEncrypted(note.id,note.updated,encrypt(note.toJson().toString().getBytes(StandardCharsets.UTF_8),secret));}catch(Exception e){runOnUiThread(()->Toast.makeText(DiaryActivity.this,"Could not save note",Toast.LENGTH_LONG).show());}}
-        void writeEncrypted(String id,long updated,Encrypted encrypted){SQLiteDatabase db=getWritableDatabase();ContentValues values=new ContentValues();values.put("id",id);values.put("updated",updated);values.put("iv",encrypted.iv);values.put("ciphertext",encrypted.ciphertext);db.insertWithOnConflict("notes",null,values,SQLiteDatabase.CONFLICT_REPLACE);}
+        void writeEncrypted(String id,long updated,Encrypted encrypted){SQLiteDatabase db=getWritableDatabase();ContentValues values=new ContentValues();values.put("id",id);values.put("updated",updated);values.put("iv",encrypted.iv);values.put("ciphertext",encrypted.ciphertext);if(db.insertWithOnConflict("notes",null,values,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IllegalStateException("SQLite did not save the note");}
+        Note readById(String id,SecretKey secret){
+            if(secret==null)return null;
+            try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes WHERE id=?",new String[]{id})){
+                if(!c.moveToFirst())return null;
+                Note note=Note.fromJson(c.getString(0),c.getLong(1),new String(decrypt(new Encrypted(c.getBlob(2),c.getBlob(3)),secret),StandardCharsets.UTF_8));
+                if(normalizeImportedNote(note)){note.updated=System.currentTimeMillis();write(note,secret);}
+                return note;
+            }catch(Exception e){android.util.Log.e("Diary","Could not read note",e);return null;}
+        }
+        ArrayList<NoteSummary> readSummaries(SecretKey secret){
+            ArrayList<NoteSummary> out=new ArrayList<>();if(secret==null)return out;
+            try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes ORDER BY updated DESC",null)){
+                while(c.moveToNext()){
+                    try{
+                        String json=new String(decrypt(new Encrypted(c.getBlob(2),c.getBlob(3)),secret),StandardCharsets.UTF_8);
+                        JSONObject data=new JSONObject(json);NoteSummary item=new NoteSummary();item.id=c.getString(0);item.updated=c.getLong(1);item.title=data.optString("title","");item.sourceName=data.optString("sourceName","");item.mime=data.optString("mime","application/octet-stream");
+                        String body=data.optString("text","");item.preview=body.substring(0,Math.min(400,body.length()));out.add(item);
+                    }catch(Exception e){android.util.Log.w("Diary","Skipping unreadable note row",e);}
+                }
+            }
+            return out;
+        }
         ArrayList<Note> readAll(SecretKey secret){ArrayList<Note> out=new ArrayList<>();if(secret==null)return out;try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes",null)){while(c.moveToNext()){try{Encrypted e=new Encrypted(c.getBlob(2),c.getBlob(3));out.add(Note.fromJson(c.getString(0),c.getLong(1),new String(decrypt(e,secret),StandardCharsets.UTF_8)));}catch(Exception ignored){}}}for(Note note:out){if(normalizeImportedNote(note)){note.updated=System.currentTimeMillis();write(note,secret);}}return out;}
         ArrayList<EncryptedRow> rawRows(){ArrayList<EncryptedRow> out=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes",null)){while(c.moveToNext())out.add(new EncryptedRow(c.getString(0),c.getLong(1),new Encrypted(c.getBlob(2),c.getBlob(3))));}return out;}
         void delete(String id){getWritableDatabase().delete("notes","id=?",new String[]{id});}
