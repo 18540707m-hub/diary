@@ -21,6 +21,20 @@ android {
         versionName '1.1.2'
     }
 
+    flavorDimensions += 'distribution'
+    productFlavors {
+        stable {
+            dimension 'distribution'
+            manifestPlaceholders = [diaryAppLabel: 'Diary']
+        }
+        recovery {
+            dimension 'distribution'
+            applicationIdSuffix '.recovery'
+            versionNameSuffix '-restore-check'
+            manifestPlaceholders = [diaryAppLabel: 'Diary Restore Check']
+        }
+    }
+
     signingConfigs {
         if (hasStableSigning) {
             diaryStable {
