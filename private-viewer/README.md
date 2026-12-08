@@ -16,7 +16,7 @@ Open `http://127.0.0.1:8765/` in the browser on the same phone. Keep Termux runn
 
 To view the Diary app's complete text export instead, use **Select all text notes & export** in Diary, save the unencrypted NDJSON file locally, then pass that path to `server.py`:
 
-To transfer the notes you have assigned to the **Dreams** group into Dream Atlas, start the viewer as above, then tap **Export Dream group** beside **Export labels**. This downloads an unencrypted JSON file containing those full notes. Keep it private. In Dream Atlas choose **Import Diary dreams** and select that file; import happens in the browser and does not upload the notes. You can add or change categories there. Re-importing the same Diary note IDs is skipped.
+To transfer notes assigned to the **Dreams** group into Dream Atlas, tap **Export Dream group** beside **Export labels**. On Android Chrome, choose **Downloads** in the Save file dialog. Then in Dream Atlas choose **Import Diary dreams**, open the Android file picker’s menu, select **Downloads**, and choose the JSON file. If your browser falls back to its own download list, use Chrome’s ⋮ → Downloads → Share → Files, then save it under Downloads. The transfer stays on the phone and is not uploaded. The JSON is unencrypted; keep it private. Re-importing the same Diary note IDs is skipped.
 
 ```sh
 python private-viewer/server.py "$HOME/storage/downloads/diary-text-export.ndjson"
