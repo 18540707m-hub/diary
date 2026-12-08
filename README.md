@@ -28,3 +28,8 @@ Before replacing an older CI-built APK, export an encrypted backup from it. Thes
 To analyze the notes stored inside Diary without sending them to GitHub Actions, ChatGPT, or any other service, choose **Select all & export text for analysis** and save `diary-text-export.ndjson` in **Downloads on this device**. This export is plaintext, so keep it local and delete it when analysis is complete. In Termux, run the repository's `diary_stylometry.py` against the export. It uses Python's standard library only, creates note-level and aggregate metrics without copying note contents, titles, or filenames into the reports, and makes no network requests.
 
 The standalone APK is the private notebook. A polished public/online “Digital Palace” can be developed separately later; this repository currently does not publish the notebook app as a website.
+
+
+## Temporary private browser viewer
+
+This repository also includes `private-viewer/`, a local-only viewer for a Takeout ZIP or the Diary NDJSON text export. Start it from Termux using the instructions in [`private-viewer/README.md`](private-viewer/README.md). It binds to `127.0.0.1`, keeps note text in memory, and saves only group labels in Termux's private home folder. The viewer code is in this public repository; **never add note exports or label files to GitHub and do not enable GitHub Pages for the viewer**. This provides a local browser workspace, not an Internet-hosted private server.
