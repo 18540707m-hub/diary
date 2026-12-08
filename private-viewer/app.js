@@ -1,6 +1,6 @@
 "use strict";
 
-const state = { notes: [], selectedId: null, visibleLimit: 50 };
+const state = { notes: [], selectedId: null, expandedId: null, visibleLimit: 50 };
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
 const listEl = $("note-list");
@@ -18,8 +18,10 @@ function escapeText(value) {
 function buildFilters() {
   const select = $("group-filter");
   const previous = select.value || "All notes";
-  const groups = new Set(["Politics"]);
-  for (const note of state.notes) for (const group of note.groups || []) groups.add(group);
+  const groups = new Set();
+  for (const note of state.notes) {
+    for (const group of [...(note.auto_groups || []), ...(note.groups || [])]) groups.add(group);
+  }
   select.replaceChildren();
   for (const label of ["All notes", "Unsorted", ...Array.from(groups).sort((a, b) => a.localeCompare(b))]) {
     const option = document.createElement("option");
@@ -31,12 +33,13 @@ function buildFilters() {
 }
 
 function renderStats() {
-  const politics = state.notes.filter((note) => (note.auto_groups || []).includes("Politics")).length;
   $("total-count").textContent = `${state.notes.length.toLocaleString()} notes`;
-  const chips = [
-    ["Politics", politics],
-    ["Other / unmatched", state.notes.length - politics],
-  ];
+  const autoTotals = new Map();
+  for (const note of state.notes) {
+    for (const group of note.auto_groups || []) autoTotals.set(group, (autoTotals.get(group) || 0) + 1);
+  }
+  const chips = [...autoTotals.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  chips.push(["Unmatched", state.notes.filter((note) => !(note.auto_groups || []).length).length]);
   const keywordTotals = new Map();
   for (const note of state.notes) {
     for (const keyword of note.matched_keywords || []) keywordTotals.set(keyword, (keywordTotals.get(keyword) || 0) + 1);
@@ -82,13 +85,19 @@ function renderList() {
     listEl.append(empty);
   }
   for (const note of shown) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = `note-card${note.id === state.selectedId ? " selected" : ""}`;
-    button.addEventListener("click", () => {
+    const card = document.createElement("article");
+    card.id = `card-${note.id}`;
+    card.className = `note-card${note.id === state.selectedId ? " selected" : ""}${note.id === state.expandedId ? " expanded" : ""}`;
+    const main = document.createElement("button");
+    main.type = "button";
+    main.className = "note-card-main";
+    main.setAttribute("aria-expanded", String(note.id === state.expandedId));
+    main.addEventListener("click", () => {
       state.selectedId = note.id;
+      state.expandedId = note.id === state.expandedId ? null : note.id;
       renderList();
       renderReader();
+      requestAnimationFrame(() => $("card-" + note.id)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     });
     const title = document.createElement("span");
     title.className = "note-card-title";
@@ -104,8 +113,23 @@ function renderList() {
       tag.textContent = group;
       tags.append(tag);
     }
-    button.append(title, preview, tags);
-    listEl.append(button);
+    const readToggle = document.createElement("span");
+    readToggle.className = "read-toggle";
+    readToggle.textContent = note.id === state.expandedId ? "Hide full note ↑" : "Read full note ↓";
+    main.append(title, preview, tags, readToggle);
+    card.append(main);
+    if (note.id === state.expandedId) {
+      const full = document.createElement("div");
+      full.className = "inline-note-text";
+      full.textContent = escapeText(note.text) || "(No text in this note.)";
+      const manage = document.createElement("button");
+      manage.type = "button";
+      manage.className = "manage-groups-link";
+      manage.textContent = "Manage groups for this note";
+      manage.addEventListener("click", () => readerEl.scrollIntoView({ block: "start", behavior: "smooth" }));
+      card.append(full, manage);
+    }
+    listEl.append(card);
   }
   const more = $("more");
   more.classList.toggle("hidden", rows.length <= state.visibleLimit);
@@ -150,7 +174,7 @@ function renderReader() {
     label.textContent = "Keyword matches: ";
     keywordLine.append(label, document.createTextNode(note.matched_keywords.join(" · ")));
   } else {
-    keywordLine.textContent = "No Politics keyword matched this note.";
+    keywordLine.textContent = "No group keyword matched this note.";
   }
 
   const groupEditor = document.createElement("section");
