@@ -43,13 +43,18 @@ h2 { margin: 0; font: 500 24px/1.15 Georgia, serif; letter-spacing: -.025em; }
 .control:focus, .tag-input:focus { border-color: #85a18d; box-shadow: 0 0 0 3px rgba(49,91,70,.1); }
 .filter-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 12px; }
 .note-list { display: grid; gap: 7px; margin-top: 16px; }
-.note-card { width: 100%; text-align: left; padding: 12px 13px; border: 1px solid transparent; border-radius: 11px; background: #f8f7f2; color: var(--ink); }
+.note-card { overflow: hidden; border: 1px solid transparent; border-radius: 11px; background: #f8f7f2; color: var(--ink); }
 .note-card:hover { border-color: #cbd8ca; background: #fbfcf8; }
 .note-card.selected { border-color: var(--green); background: #edf2eb; }
+.note-card-main { display: block; width: 100%; padding: 12px 13px; border: 0; background: transparent; color: inherit; text-align: left; }
+.note-card-main:focus-visible { outline: 2px solid var(--green); outline-offset: -3px; }
 .note-card-title { display: block; overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 750; text-overflow: ellipsis; white-space: nowrap; }
 .note-card-preview { display: -webkit-box; overflow: hidden; margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .mini-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
 .mini-tag { padding: 3px 6px; border-radius: 999px; background: #e1e9df; color: #355b43; font-size: 9px; }
+.read-toggle { display: block; margin-top: 9px; color: var(--green); font-size: 10px; font-weight: 800; letter-spacing: .04em; }
+.inline-note-text { padding: 13px; border-top: 1px solid var(--line); color: #343a34; font: 14px/1.7 Georgia, "Times New Roman", serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.manage-groups-link { margin: 0 13px 13px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--green); font-size: 10px; font-weight: 700; }
 .more-button { width: 100%; margin-top: 10px; padding: 11px; border: 1px solid var(--line); border-radius: 9px; background: transparent; color: var(--green); font-size: 12px; font-weight: 700; }
 .reader { min-width: 0; padding: clamp(20px, 4vw, 44px); }
 .empty-reader { display: grid; place-content: center; align-content: center; text-align: center; color: var(--muted); }
