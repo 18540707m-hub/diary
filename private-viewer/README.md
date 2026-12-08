@@ -1,6 +1,6 @@
 # Private Diary Viewer
 
-This is a temporary, local-only browser for exported notes. It reads a Google Takeout `.zip` (HTML notes) or Diary `.ndjson` export on the phone, then lets you search, sort, filter, and assign groups. The first automatic group is the user's literal Politics keyword list. Notes are never sent to an AI or an external server.
+This is a temporary, local-only browser for exported notes. It reads a Google Takeout `.zip` (HTML notes) or Diary `.ndjson` export on the phone, then lets you search, sort, filter, and assign groups. It automatically applies the user-defined Politics, Dreams, Math, Meditation, and Food keyword groups. Notes are never sent to an AI or an external server.
 
 ## Run on Android with Termux
 
@@ -35,4 +35,4 @@ Python's standard library is sufficient; no packages, accounts, APIs, or network
 
 ## Current Politics rules
 
-English keywords are case-insensitive. Russian keyword roots include ordinary inflected endings. The standalone letter `Z` matches as a separate word only. Any note matching at least one rule is placed in Politics; all matching terms are shown in the viewer. You can add or remove groups by hand. The original note text is read-only here.
+English keywords are case-insensitive. Russian keyword roots include common inflected forms. The standalone letter `Z` matches as a separate word only. A note can belong to every group whose rules it matches. Matched terms are shown in the viewer. You can add or remove groups by hand. Tap **Read full note** to expand the complete text in the list; the original note text is read-only here.
