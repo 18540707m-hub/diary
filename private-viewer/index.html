@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f0e9">
+  <title>Private Diary Viewer</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Private Diary Viewer home">Diary</a>
+    <span class="local-badge"><span class="dot"></span> LOCAL ON THIS PHONE</span>
+  </header>
+
+  <main>
+    <section class="intro">
+      <p class="eyebrow">PRIVATE READING ROOM</p>
+      <h1>Your notes,<br><em>in your own order.</em></h1>
+      <p class="lede">Browse, search, and group exported notes. This viewer runs on your phone; it does not send notes to a website or an AI.</p>
+      <div id="status" class="status" role="status">Connecting to the local viewer…</div>
+    </section>
+
+    <section id="workspace" class="workspace hidden" aria-label="Notes workspace">
+      <aside class="library-panel">
+        <div class="section-head">
+          <div><p class="eyebrow">YOUR COLLECTION</p><h2 id="total-count">Notes</h2></div>
+          <button id="export-labels" class="quiet-button" type="button">Export labels</button>
+        </div>
+        <div id="stats" class="stats"></div>
+        <label class="search-label" for="search">Search notes</label>
+        <input id="search" class="control" type="search" placeholder="Words, names, phrases…" autocomplete="off">
+        <div class="filter-row">
+          <label>Group
+            <select id="group-filter" class="control"><option>All notes</option></select>
+          </label>
+          <label>Sort
+            <select id="sort-order" class="control">
+              <option value="source">Export order</option>
+              <option value="title">Title A–Z</option>
+              <option value="length">Longest first</option>
+              <option value="hits">Most keyword hits</option>
+            </select>
+          </label>
+        </div>
+        <div id="note-list" class="note-list" aria-live="polite"></div>
+        <button id="more" class="more-button hidden" type="button">Show more notes</button>
+      </aside>
+
+      <article id="reader" class="reader empty-reader">
+        <div class="reader-empty-mark">✳</div>
+        <h2>Choose a note</h2>
+        <p>Its text stays in this local browser tab. Use the group controls to sort it alongside your other notes.</p>
+      </article>
+    </section>
+
+    <section class="privacy-card">
+      <span class="privacy-icon">⌂</span>
+      <div>
+        <h2>Local means local</h2>
+        <p>The server binds to <code>127.0.0.1</code>, so it is reachable only from this phone. Note text is held in memory while the server runs. Group labels are saved in Termux’s private home folder; the export itself is never changed.</p>
+      </div>
+    </section>
+  </main>
+  <footer>Diary · a private local tool</footer>
+</body>
+</html>
