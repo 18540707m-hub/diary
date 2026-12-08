@@ -283,29 +283,19 @@ async function saveDreamExportFile(blob, filename) {
     }
   }
 
-  const file = new File([blob], filename, { type: "application/json" });
-  if (navigator.share && navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: "Diary dream notes" });
-      setStatus("Choose Files or Save to device in Android’s share menu, then save under Downloads for Dream Atlas.", "good");
-      return;
-    } catch (error) {
-      if (error?.name === "AbortError") {
-        setStatus("Share cancelled. No file was sent.", "error");
-        return;
-      }
-    }
-  }
-
+  // Always use the browser's normal download path on Android. The native
+  // share sheet sends users into unrelated apps and does not reliably save the
+  // file where Dream Atlas's document picker can see it.
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
+  link.style.display = "none";
   document.body.append(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  setStatus("Downloaded through Chrome. If Dream Atlas cannot find it, open Chrome ⋮ > Downloads, share the file to Files, and save it under Downloads.", "good");
+  setStatus(`Downloaded to Chrome Downloads as ${filename}. Open Dream Atlas → Import Diary dreams → Downloads and choose this file.`, "good");
 }
 
 async function exportDreamNotes() {
@@ -326,7 +316,8 @@ async function exportDreamNotes() {
       source: "Diary local viewer"
     }))
   };
-  const filename = `diary-dreams-for-atlas-${new Date().toISOString().slice(0, 10)}.json`;
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const filename = `diary-dreams-for-atlas-${stamp}.json`;
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   await saveDreamExportFile(blob, filename);
 }
