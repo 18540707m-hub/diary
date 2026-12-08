@@ -263,13 +263,58 @@ async function changeGroups(note, groups) {
   }
 }
 
-function exportDreamNotes() {
+async function saveDreamExportFile(blob, filename) {
+  if ("showSaveFilePicker" in window) {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{ description: "JSON file", accept: { "application/json": [".json"] } }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      setStatus("Saved to the location you chose. Choose Downloads to make it easy to import into Dream Atlas.", "good");
+      return;
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        setStatus("Save cancelled. No file was created.", "error");
+        return;
+      }
+    }
+  }
+
+  const file = new File([blob], filename, { type: "application/json" });
+  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: "Diary dream notes" });
+      setStatus("Choose Files or Save to device in Android’s share menu, then save under Downloads for Dream Atlas.", "good");
+      return;
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        setStatus("Share cancelled. No file was sent.", "error");
+        return;
+      }
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  setStatus("Downloaded through Chrome. If Dream Atlas cannot find it, open Chrome ⋮ > Downloads, share the file to Files, and save it under Downloads.", "good");
+}
+
+async function exportDreamNotes() {
   const dreams = state.notes.filter((note) => (note.groups || []).some((group) => group.toLocaleLowerCase() === "dreams"));
   if (!dreams.length) {
     setStatus("No notes are assigned to the Dreams group. Add Dreams to the notes you want, then export again.", "error");
     return;
   }
-  if (!confirm(`Export ${dreams.length.toLocaleString()} full note(s) in the Dreams group as an unencrypted local JSON file for import into Dream Atlas? The file downloads to this phone and is not uploaded.`)) return;
+  if (!confirm(`Export ${dreams.length.toLocaleString()} full note(s) in the Dreams group as an unencrypted local JSON file for import into Dream Atlas? Choose Downloads in the save dialog. The file is not uploaded.`)) return;
   const payload = {
     format: "diary-dreams-for-atlas-v1",
     exportedAt: new Date().toISOString(),
@@ -281,16 +326,9 @@ function exportDreamNotes() {
       source: "Diary local viewer"
     }))
   };
+  const filename = `diary-dreams-for-atlas-${new Date().toISOString().slice(0, 10)}.json`;
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `diary-dreams-for-atlas-${new Date().toISOString().slice(0, 10)}.json`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  setStatus(`Exported ${dreams.length.toLocaleString()} Dreams-group notes to an unencrypted local file. Keep it private.`, "good");
+  await saveDreamExportFile(blob, filename);
 }
 
 function exportLabels() {
