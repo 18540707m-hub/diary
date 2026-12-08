@@ -66,6 +66,7 @@ h2 { margin: 0; font: 500 24px/1.15 Georgia, serif; letter-spacing: -.025em; }
 .reader h2.note-title { font-size: clamp(27px, 4vw, 38px); line-height: 1.15; overflow-wrap: anywhere; }
 .keyword-line { margin-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .keyword-line strong { color: var(--green); }
+.group-evidence { display: block; margin-top: 4px; }
 .group-editor { margin: 22px 0 26px; padding: 15px; border: 1px solid var(--line); border-radius: 12px; background: #faf9f5; }
 .group-editor-label { margin: 0 0 9px; color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 .group-pills { display: flex; flex-wrap: wrap; gap: 7px; }
