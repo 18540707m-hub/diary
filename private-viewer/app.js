@@ -40,12 +40,6 @@ function renderStats() {
   }
   const chips = [...autoTotals.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   chips.push(["Unmatched", state.notes.filter((note) => !(note.auto_groups || []).length).length]);
-  const keywordTotals = new Map();
-  for (const note of state.notes) {
-    for (const keyword of note.matched_keywords || []) keywordTotals.set(keyword, (keywordTotals.get(keyword) || 0) + 1);
-  }
-  const topKeywords = [...keywordTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
-  for (const [keyword, count] of topKeywords) chips.push([keyword, count]);
   const stats = $("stats");
   stats.replaceChildren();
   for (const [label, count] of chips) {
@@ -169,10 +163,20 @@ function renderReader() {
   title.textContent = escapeText(note.title) || "Untitled note";
   const keywordLine = document.createElement("p");
   keywordLine.className = "keyword-line";
-  if (note.matched_keywords && note.matched_keywords.length) {
+  const evidence = note.matched_by_group || {};
+  const evidenceGroups = Object.entries(evidence);
+  if (evidenceGroups.length) {
     const label = document.createElement("strong");
-    label.textContent = "Keyword matches: ";
-    keywordLine.append(label, document.createTextNode(note.matched_keywords.join(" · ")));
+    label.textContent = "Group keyword evidence:";
+    keywordLine.append(label);
+    for (const [group, keywords] of evidenceGroups) {
+      const row = document.createElement("span");
+      row.className = "group-evidence";
+      const groupLabel = document.createElement("strong");
+      groupLabel.textContent = `${group}: `;
+      row.append(groupLabel, document.createTextNode(keywords.join(", ")));
+      keywordLine.append(row);
+    }
   } else {
     keywordLine.textContent = "No group keyword matched this note.";
   }
