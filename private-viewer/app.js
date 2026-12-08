@@ -264,7 +264,7 @@ async function changeGroups(note, groups) {
 }
 
 function exportDreamNotes() {
-  const dreams = state.notes.filter((note) => (note.groups || []).includes("Dreams"));
+  const dreams = state.notes.filter((note) => (note.groups || []).some((group) => group.toLocaleLowerCase() === "dreams"));
   if (!dreams.length) {
     setStatus("No notes are assigned to the Dreams group. Add Dreams to the notes you want, then export again.", "error");
     return;
