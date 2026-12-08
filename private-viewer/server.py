@@ -25,32 +25,72 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parent
 MAX_LABELS_BODY = 128 * 1024
 
-# User-specified Politics terms. Russian roots match ordinary grammatical
-# endings; the rules are literal and deterministic, with no language model.
-KEYWORDS = {
-    "democracy": r"\bdemocrac(?:y|ies)\b",
-    "school/schools": r"\bschools?\b",
-    "Putin": r"\bputin\b",
-    "Z (standalone letter)": r"(?<!\w)z(?!\w)",
-    "Tchaikovsky": r"\btchaikovsky\b",
-    "activism": r"\bactivism\b",
-    "activist/activists": r"\bactivists?\b",
-    "propaganda": r"\bpropaganda\b",
-    "dictatorship/dictatorships": r"\bdictatorships?\b",
-    "dictator/dictators": r"\bdictators?\b",
-    "opposition": r"\bopposition\b",
-    "Navalny": r"\bnavalny\b",
-    "демократия (all endings)": r"\bдемократ\w*\b",
-    "школы (all endings)": r"\bшкол\w*\b",
-    "активизм (all endings)": r"\bактивизм\w*\b",
-    "активисты (all endings)": r"\bактивист\w*\b",
-    "пропаганда (all endings)": r"\bпропаганд\w*\b",
-    "диктатура (all endings)": r"\bдиктатур\w*\b",
-    "диктатор (all endings)": r"\bдиктатор\w*\b",
-    "оппозиция (all endings)": r"\bоппозиц\w*\b",
-    "Навальный (all endings)": r"\bнавальн\w*\b",
+# User-provided keyword groups. Russian roots include common grammatical
+# endings. These are literal, explainable rules; no language model is used.
+GROUP_RULES = {
+    "Politics": {
+        "democracy": r"\bdemocrac(?:y|ies)\b",
+        "school/schools": r"\bschools?\b",
+        "Putin": r"\bputin\b",
+        "Z (standalone letter)": r"(?<!\w)z(?!\w)",
+        "Tchaikovsky": r"\btchaikovsky\b",
+        "activism": r"\bactivism\b",
+        "activist/activists": r"\bactivists?\b",
+        "propaganda": r"\bpropaganda\b",
+        "dictatorship/dictatorships": r"\bdictatorships?\b",
+        "dictator/dictators": r"\bdictators?\b",
+        "opposition": r"\bopposition\b",
+        "Navalny": r"\bnavalny\b",
+        "демократия (all endings)": r"\bдемократ\w*\b",
+        "школы (all endings)": r"\bшкол\w*\b",
+        "активизм (all endings)": r"\bактивизм\w*\b",
+        "активисты (all endings)": r"\bактивист\w*\b",
+        "пропаганда (all endings)": r"\bпропаганд\w*\b",
+        "диктатура (all endings)": r"\bдиктатур\w*\b",
+        "диктатор (all endings)": r"\bдиктатор\w*\b",
+        "оппозиция (all endings)": r"\bоппозиц\w*\b",
+        "Навальный (all endings)": r"\bнавальн\w*\b",
+    },
+    "Dreams": {
+        "dream/dreams": r"\bdreams?\b",
+        "dreamt": r"\bdreamt\b",
+        "сон (common endings)": r"\b(?:сон|сна|сны|снов|сном|сну|сне|снами|снах)\b",
+        "снилось (common forms)": r"\b(?:снилось|снился|снилась|снились)\b",
+    },
+    "Math": {
+        "topos/topoi": r"\b(?:topos(?:es)?|topoi)\b",
+        "category/categories": r"\bcategor(?:y|ies)\b",
+        "Grothendieck": r"\bgrothendieck\b",
+        "Lurie": r"\blurie\b",
+        "math": r"\bmath(?:s|ematics?|ematical(?:ly)?)?\b",
+        "graph/graphs": r"\bgraphs?\b",
+        "Wittgenstein": r"\bwittgenstein\b",
+        "Einstein": r"\beinstein\b",
+        "Витгенштейн (all endings)": r"\bвитгенштейн\w*\b",
+        "Гротендик (all endings)": r"\bгротендик\w*\b",
+        "топос (all endings)": r"\bтопос\w*\b",
+    },
+    "Meditation": {
+        "meditation/meditations": r"\bmeditations?\b",
+        "медитация (all endings)": r"\bмедитац\w*\b",
+    },
+    "Food": {
+        "food/foods": r"\bfoods?\b",
+        "eat/eats/eating/eaten": r"\beat(?:s|ing|en)?\b",
+        "ate": r"\bate\b",
+        "meal/meals": r"\bmeals?\b",
+        "diet/diets": r"\bdiets?\b",
+        "keto": r"\bketo\b",
+        "еда (common endings)": r"\b(?:еда|еде|еду|едой|еды)\b",
+        "ел (common forms)": r"\b(?:ел|ела|ело|ели|ем|ешь|едим|едите|едят)\b",
+        "диета (all endings)": r"\bдиет\w*\b",
+        "кето": r"\bкето\b",
+    },
 }
-PATTERNS = {name: re.compile(pattern, re.IGNORECASE) for name, pattern in KEYWORDS.items()}
+PATTERNS = {
+    group: {label: re.compile(pattern, re.IGNORECASE) for label, pattern in rules.items()}
+    for group, rules in GROUP_RULES.items()
+}
 
 
 class NoteHTML(HTMLParser):
@@ -93,21 +133,27 @@ class NoteHTML(HTMLParser):
 
 
 def clean(value: str) -> str:
-    return re.sub(r"\s+", " ", value).strip()
+    lines = [re.sub(r"[\t\f\v ]+", " ", line).strip() for line in value.replace("\r", "").split("\n")]
+    return "\n".join(line for line in lines if line).strip()
 
 
 def record(title: str, text: str, number: int, source: str) -> dict:
     title = clean(title) or f"Untitled note {number}"
     text = clean(text)
     searchable = f"{title}\n{text}"
-    hits = [name for name, pattern in PATTERNS.items() if pattern.search(searchable)]
+    matched_by_group = {
+        group: [label for label, pattern in patterns.items() if pattern.search(searchable)]
+        for group, patterns in PATTERNS.items()
+    }
+    matched_by_group = {group: hits for group, hits in matched_by_group.items() if hits}
     return {
         "id": f"note_{number:05d}",
         "title": title,
         "text": text,
         "source": source,
-        "auto_groups": ["Politics"] if hits else [],
-        "matched_keywords": hits,
+        "auto_groups": list(matched_by_group),
+        "matched_by_group": matched_by_group,
+        "matched_keywords": [f"{group}: {keyword}" for group, hits in matched_by_group.items() for keyword in hits],
     }
 
 
@@ -308,8 +354,10 @@ def main() -> int:
         print("No text notes were found in this export.", file=sys.stderr)
         return 4
 
-    matches = sum(bool(note["auto_groups"]) for note in notes)
-    print(f"Loaded {len(notes)} text notes into memory; {matches} match Politics.")
+    print(f"Loaded {len(notes)} text notes into memory.")
+    for group in GROUP_RULES:
+        count = sum(group in note["auto_groups"] for note in notes)
+        print(f"  {group}: {count} notes")
     print("Notes stay on this phone. Only local group labels are saved; press Ctrl+C to stop.")
     print(f"Open http://127.0.0.1:{args.port}/ in the phone browser.")
     if args.labels:
