@@ -263,6 +263,36 @@ async function changeGroups(note, groups) {
   }
 }
 
+function exportDreamNotes() {
+  const dreams = state.notes.filter((note) => (note.groups || []).includes("Dreams"));
+  if (!dreams.length) {
+    setStatus("No notes are assigned to the Dreams group. Add Dreams to the notes you want, then export again.", "error");
+    return;
+  }
+  if (!confirm(`Export ${dreams.length.toLocaleString()} full note(s) in the Dreams group as an unencrypted local JSON file for import into Dream Atlas? The file downloads to this phone and is not uploaded.`)) return;
+  const payload = {
+    format: "diary-dreams-for-atlas-v1",
+    exportedAt: new Date().toISOString(),
+    notes: dreams.map((note) => ({
+      sourceId: note.id,
+      title: note.title || "Untitled diary note",
+      narrative: note.text || "",
+      categories: note.groups || ["Dreams"],
+      source: "Diary local viewer"
+    }))
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `diary-dreams-for-atlas-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  setStatus(`Exported ${dreams.length.toLocaleString()} Dreams-group notes to an unencrypted local file. Keep it private.`, "good");
+}
+
 function exportLabels() {
   const labels = Object.fromEntries(state.notes.map((note) => [note.id, note.groups || []]));
   const blob = new Blob([JSON.stringify({ format: "diary-local-labels-v1", labels }, null, 2)], { type: "application/json" });
@@ -299,4 +329,5 @@ $("group-filter").addEventListener("change", () => { state.visibleLimit = 50; re
 $("sort-order").addEventListener("change", () => { state.visibleLimit = 50; renderList(); });
 $("more").addEventListener("click", () => { state.visibleLimit += 50; renderList(); });
 $("export-labels").addEventListener("click", exportLabels);
+$("export-dream-notes").addEventListener("click", exportDreamNotes);
 start();
