@@ -81,6 +81,7 @@ public final class DiaryActivity extends Activity {
     private static final int REQ_ORIGINAL_SAVE = 45;
     private static final int REQ_MIC_PERMISSION = 46;
     private static final int REQ_DIARY_EXPORT = 47;
+    private static final int REQ_RAW_EXPORT = 48;
     private static final int KDF_ROUNDS = 310000;
     private static final int MAX_FILE_BYTES = 30 * 1024 * 1024;
     private static final int MAX_RECORDING_MS = 15 * 60 * 1000;
@@ -128,10 +129,28 @@ public final class DiaryActivity extends Activity {
         getWindow().setStatusBarColor(Color.rgb(244, 241, 235));
         getWindow().setNavigationBarColor(Color.rgb(244, 241, 235));
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        database = new Database(this);
         preferences = getSharedPreferences(PREFS, MODE_PRIVATE);
-        try { key = loadOrCreateDeviceKey(); if(preferences.contains("salt")&&database.count()>0)showLegacyMigration();else showHome(); }
-        catch (Exception e) { showStorageError(); }
+        startNotebook();
+    }
+
+    private String startupStage = "Starting";
+    private String startupProblem = "";
+    private void startNotebook() {
+        try {
+            startupStage="Opening database";
+            if(database==null)database=new Database(this);
+            int count=database.count();
+            startupStage="Opening Android encryption key";
+            key=loadOrCreateDeviceKey();
+            if(key==null)throw new IllegalStateException("Device key unavailable");
+            startupStage="Opening notebook screen";
+            if(preferences.contains("salt") && count>0)showLegacyMigration();
+            else showHome();
+        } catch(Exception | LinkageError e) {
+            startupProblem=e.getClass().getSimpleName()+
+                (e.getCause()==null?"":" / "+e.getCause().getClass().getSimpleName());
+            showStorageError();
+        }
     }
 
     @Override public void onBackPressed() {
@@ -415,7 +434,7 @@ public final class DiaryActivity extends Activity {
 
     private void launchPicker(Intent intent,int requestCode){awaitingPicker=true;startActivityForResult(intent,requestCode);}
 
-    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);awaitingPicker=false;if(result!=RESULT_OK||data==null||data.getData()==null&&data.getClipData()==null)return;Uri uri=data.getData();if(request==REQ_FILES){ArrayList<Uri> files=new ArrayList<>();if(data.getClipData()!=null){for(int i=0;i<data.getClipData().getItemCount();i++)files.add(data.getClipData().getItemAt(i).getUri());}else if(uri!=null)files.add(uri);importUris(files);}else if(request==REQ_FOLDER&&uri!=null)importFolder(uri);else if(request==REQ_BACKUP_OPEN&&uri!=null)restoreBackup(uri);else if(request==REQ_BACKUP_SAVE&&uri!=null)writeBytes(uri,pendingBackup);else if(request==REQ_ORIGINAL_SAVE&&uri!=null)writeBytes(uri,pendingOriginalBytes);else if(request==REQ_DIARY_EXPORT&&uri!=null)exportDiaryText(uri);}
+    @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);awaitingPicker=false;if(request==REQ_RAW_EXPORT){if(result==RESULT_OK&&data!=null&&data.getData()!=null)exportRawRecovery(data.getData());return;}if(result!=RESULT_OK||data==null||data.getData()==null&&data.getClipData()==null)return;Uri uri=data.getData();if(request==REQ_FILES){ArrayList<Uri> files=new ArrayList<>();if(data.getClipData()!=null){for(int i=0;i<data.getClipData().getItemCount();i++)files.add(data.getClipData().getItemAt(i).getUri());}else if(uri!=null)files.add(uri);importUris(files);}else if(request==REQ_FOLDER&&uri!=null)importFolder(uri);else if(request==REQ_BACKUP_OPEN&&uri!=null)restoreBackup(uri);else if(request==REQ_BACKUP_SAVE&&uri!=null)writeBytes(uri,pendingBackup);else if(request==REQ_ORIGINAL_SAVE&&uri!=null)writeBytes(uri,pendingOriginalBytes);else if(request==REQ_DIARY_EXPORT&&uri!=null)exportDiaryText(uri);}
 
     private void restoreBackup(Uri uri) {
         if(preferences.contains("salt")||database.count()>0){Toast.makeText(this,"Restore is available only in a new empty notebook.",Toast.LENGTH_LONG).show();return;}
@@ -489,7 +508,11 @@ public final class DiaryActivity extends Activity {
 
     private SecretKey loadOrCreateDeviceKey() throws Exception {
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
-        if(store.containsAlias(KEY_ALIAS))return (SecretKey)store.getKey(KEY_ALIAS,null);
+        if(store.containsAlias(KEY_ALIAS)) {
+            SecretKey existing=(SecretKey)store.getKey(KEY_ALIAS,null);
+            if(existing==null)throw new IllegalStateException("Existing key unavailable");
+            return existing;
+        }
         if(database.count()>0 && !preferences.contains("salt"))throw new IllegalStateException("Existing notes have no matching device key; data preserved");
         KeyGenerator generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
@@ -497,7 +520,105 @@ public final class DiaryActivity extends Activity {
             .setRandomizedEncryptionRequired(true).build());
         return generator.generateKey();
     }
-    private void showStorageError(){new AlertDialog.Builder(this).setTitle("Private storage unavailable").setMessage("Diary could not open its encrypted storage on this phone.").setPositiveButton("Close",(d,w)->finish()).show();}
+    private void showStorageError(){
+        root=baseLayout();root.setPadding(dp(22),dp(32),dp(22),dp(20));
+        root.addView(text("Diary recovery",28,INK,Typeface.BOLD));
+        TextView explanation=text("The notebook could not open. Your stored notes have not been removed. Do not uninstall Diary or clear its storage.",16,INK,Typeface.NORMAL);
+        explanation.setPadding(0,dp(16),0,dp(16));root.addView(explanation);
+        root.addView(text("Stage: "+startupStage+"\nError: "+startupProblem,14,MUTED,Typeface.NORMAL));
+        Button retry=button("Retry opening",true);root.addView(retry,fullWidth());
+        retry.setOnClickListener(v->startNotebook());
+        if(preferences!=null && preferences.contains("salt") && database!=null){
+            Button legacy=button("Open older notebook read-only",false);root.addView(legacy,fullWidth());
+            legacy.setOnClickListener(v->legacyReadOnlyPrompt());
+        }
+        if(database!=null){
+            Button export=button("Export encrypted recovery copy",false);root.addView(export,fullWidth());
+            export.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Encrypted recovery copy")
+                .setMessage("Copies encrypted rows only. Recovery may still require the original device key or old passphrase. Choose a local folder to keep it private.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Choose file",(d,w)->{
+                    Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);intent.setType("application/json");
+                    intent.putExtra(Intent.EXTRA_TITLE,"diary-encrypted-recovery.json");
+                    launchPicker(intent,REQ_RAW_EXPORT);
+                }).show());
+        }
+    }
+    private void legacyReadOnlyPrompt(){
+        EditText field=edit("Previous notebook passphrase",true);
+        new AlertDialog.Builder(this).setTitle("Open older notebook read-only").setView(field)
+            .setNegativeButton("Cancel",null).setPositiveButton("Open",(d,w)->{
+                String pass=field.getText().toString();
+                worker.execute(()->{
+                    try{
+                        SecretKey oldKey=derive(pass,Base64.decode(preferences.getString("salt",""),Base64.DEFAULT));
+                        Encrypted verifier=new Encrypted(Base64.decode(preferences.getString("verifierIv",""),Base64.DEFAULT),
+                            Base64.decode(preferences.getString("verifierCipher",""),Base64.DEFAULT));
+                        if(!"DIARY_PRIVATE_V1".equals(new String(decrypt(verifier,oldKey),StandardCharsets.UTF_8)))
+                            throw new IllegalArgumentException("Incorrect passphrase");
+                        ArrayList<NoteSummary> list=database.readSummaries(oldKey, ignored->{});
+                        runOnUiThread(()->showReadOnlyList(list,oldKey));
+                    }catch(Exception | OutOfMemoryError e){
+                        runOnUiThread(()->Toast.makeText(this,"Could not unlock the old notebook. Stored rows were preserved.",Toast.LENGTH_LONG).show());
+                    }
+                });
+            }).show();
+    }
+    private void showReadOnlyList(ArrayList<NoteSummary> list,SecretKey oldKey){
+        root=baseLayout();root.setPadding(dp(16),dp(20),dp(16),dp(16));
+        root.addView(text("Read-only notebook",24,INK,Typeface.BOLD));
+        root.addView(text("No changes are written to your notebook.",14,MUTED,Typeface.NORMAL));
+        ArrayList<String> titles=new ArrayList<>();
+        for(NoteSummary n:list)titles.add(n.title==null||n.title.isEmpty()?"Untitled note":n.title);
+        ListView view=new ListView(this);
+        view.setAdapter(new android.widget.ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,titles));
+        root.addView(view,new LinearLayout.LayoutParams(-1,0,1));
+        view.setOnItemClickListener((parent,cell,position,id)->worker.execute(()->{
+            Note note=database.readById(list.get(position).id,oldKey);
+            runOnUiThread(()->new AlertDialog.Builder(this).setTitle(note==null?"Note unavailable":note.title)
+                .setMessage(note==null?"This row could not be decrypted. It was left untouched.":
+                    (note.text==null?"":note.text.substring(0,Math.min(note.text.length(),100000))))
+                .setPositiveButton("Close",null).show());
+        }));
+        Button back=button("Back to recovery",false);root.addView(back,fullWidth());
+        back.setOnClickListener(v->showStorageError());
+    }
+    private void exportRawRecovery(Uri uri){
+        worker.execute(()->{
+            try(OutputStream out=getContentResolver().openOutputStream(uri)){
+                if(out==null)throw new IllegalStateException("No output");
+                java.io.Writer writer=new java.io.OutputStreamWriter(out,StandardCharsets.UTF_8);
+                writer.write("{\"format\":\"diary-raw-encrypted-recovery\",\"version\":1");
+                if(preferences.contains("salt")){
+                    for(String field:new String[]{"salt","verifierIv","verifierCipher"}){
+                        writer.write(","+JSONObject.quote(field)+":"+JSONObject.quote(preferences.getString(field,"")));
+                    }
+                }
+                writer.write(",\"rows\":[");
+                ArrayList<String> ids=new ArrayList<>();
+                try(Cursor c=database.getReadableDatabase().rawQuery("SELECT id FROM notes",null)){
+                    while(c.moveToNext())ids.add(c.getString(0));
+                }
+                boolean first=true;
+                for(String id:ids){
+                    Encrypted row=database.readEncryptedById(id);
+                    if(row==null)throw new IllegalStateException("Missing row");
+                    if(!first)writer.write(",");first=false;
+                    writer.write("{\"id\":"+JSONObject.quote(id)+",\"iv\":"+JSONObject.quote(Base64.encodeToString(row.iv,Base64.NO_WRAP))+",\"ciphertext\":\"");
+                    final int chunk=196608; // divisible by three for concatenated Base64
+                    for(int pos=0;pos<row.ciphertext.length;pos+=chunk){
+                        byte[] part=java.util.Arrays.copyOfRange(row.ciphertext,pos,Math.min(pos+chunk,row.ciphertext.length));
+                        writer.write(Base64.encodeToString(part,Base64.NO_WRAP));
+                    }
+                    writer.write("\"}");
+                }
+                writer.write("]}");writer.flush();
+                runOnUiThread(()->Toast.makeText(this,"Encrypted recovery copy saved.",Toast.LENGTH_LONG).show());
+            }catch(Exception | OutOfMemoryError e){
+                runOnUiThread(()->Toast.makeText(this,"Copy failed. Original rows were left untouched.",Toast.LENGTH_LONG).show());
+            }
+        });
+    }
     private void showLegacyMigration(){
         EditText field=edit("Previous app passphrase",true);
         new AlertDialog.Builder(this).setTitle("Convert old notebook")
@@ -560,7 +681,10 @@ public final class DiaryActivity extends Activity {
     private static final class EncryptedRow {final String id;final long updated;final Encrypted data;EncryptedRow(String i,long u,Encrypted d){id=i;updated=u;data=d;}}
 
     private final class Database extends SQLiteOpenHelper {
-        Database(Context c){super(c,"diary-private.db",null,1);setWriteAheadLoggingEnabled(true);}
+        Database(Context c){super(c,"diary-private.db",null,1,db->{
+            // Never delete the notebook automatically on a SQLite corruption report.
+            android.util.Log.e("Diary","Database reported corruption; preserving file");
+        });}
         @Override public void onCreate(SQLiteDatabase db){db.execSQL("CREATE TABLE notes (id TEXT PRIMARY KEY, updated INTEGER NOT NULL, iv BLOB NOT NULL, ciphertext BLOB NOT NULL)");}
         @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){}
         void write(Note note,SecretKey secret){try{writeEncrypted(note.id,note.updated,encrypt(note.toJson().toString().getBytes(StandardCharsets.UTF_8),secret));}catch(Exception e){runOnUiThread(()->Toast.makeText(DiaryActivity.this,"Could not save note",Toast.LENGTH_LONG).show());}}
