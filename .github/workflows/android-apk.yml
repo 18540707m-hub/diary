@@ -1,5 +1,5 @@
 name: Build Diary Android app
-run-name: Diary 1.1.4 startup fix
+run-name: Diary 1.1.5 install check
 
 on:
   push:
@@ -55,26 +55,35 @@ jobs:
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Stable signing secrets are not configured; this debug APK cannot update an already installed build without uninstalling it."
           fi
-      - name: Build persistently signed APK
-        if: steps.signing.outputs.configured == 'true'
+      - name: Require persistent signing
+        if: steps.signing.outputs.configured != 'true'
+        run: |
+          echo "::error::Persistent signing is required for a meaningful install check."
+          exit 1
+
+      - name: Build signed Diary and install check
         run: |
           gradle --no-daemon -p native assembleRelease
           mkdir -p dist
-          cp native/app/build/outputs/apk/stable/release/app-stable-release.apk dist/Diary-1.1.4.apk
-          cp native/app/build/outputs/apk/recovery/release/app-recovery-release.apk dist/Diary-1.1.4-Restore-Check.apk
-      - name: Build temporary debug APK
-        if: steps.signing.outputs.configured != 'true'
+          cp native/app/build/outputs/apk/stable/release/app-stable-release.apk dist/Diary-1.1.5.apk
+          cp native/app/build/outputs/apk/diagnostics/release/app-diagnostics-release.apk dist/Diary-Install-Check.apk
+
+      - name: Verify matching release certificates
         run: |
-          gradle --no-daemon -p native assembleDebug
-          mkdir -p dist
-          cp native/app/build/outputs/apk/stable/debug/app-stable-debug.apk dist/Diary-1.1.4.apk
-          cp native/app/build/outputs/apk/recovery/debug/app-recovery-debug.apk dist/Diary-1.1.4-Restore-Check.apk
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" verify --print-certs dist/Diary-1.1.5.apk > "$RUNNER_TEMP/diary-cert.txt"
+          "$APKSIGNER" verify --print-certs dist/Diary-Install-Check.apk > "$RUNNER_TEMP/check-cert.txt"
+          grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/diary-cert.txt" > "$RUNNER_TEMP/diary-digest.txt"
+          grep 'certificate SHA-256 digest:' "$RUNNER_TEMP/check-cert.txt" > "$RUNNER_TEMP/check-digest.txt"
+          test -s "$RUNNER_TEMP/diary-digest.txt"
+          diff "$RUNNER_TEMP/diary-digest.txt" "$RUNNER_TEMP/check-digest.txt"
+
       - name: Save APK
         uses: actions/upload-artifact@v4
         with:
-          name: diary-android-apk-v1.1.4-with-restore-check
+          name: diary-install-check-v1.1.5
           path: |
-            dist/Diary-1.1.4.apk
-            dist/Diary-1.1.4-Restore-Check.apk
+            dist/Diary-1.1.5.apk
+            dist/Diary-Install-Check.apk
           if-no-files-found: error
           retention-days: 90

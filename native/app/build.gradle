@@ -17,8 +17,8 @@ android {
         applicationId 'tech.alliluya.diary'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName '1.1.4'
+        versionCode 8
+        versionName '1.1.5'
     }
 
     flavorDimensions += 'distribution'
@@ -26,6 +26,12 @@ android {
         stable {
             dimension 'distribution'
             manifestPlaceholders = [diaryAppLabel: 'Diary']
+        }
+        diagnostics {
+            dimension 'distribution'
+            applicationIdSuffix '.diagnostics'
+            versionNameSuffix '-install-check'
+            manifestPlaceholders = [diaryAppLabel: 'Diary Install Check']
         }
         recovery {
             dimension 'distribution'
