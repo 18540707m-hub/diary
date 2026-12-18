@@ -179,7 +179,7 @@ public final class DiaryActivity extends Activity {
     private void openEditor(NoteSummary summary) {
         saveSelected();
         selected = null;
-        LinearLayout placeholder = baseLayout();
+        LinearLayout placeholder = baseLayout(); root = placeholder;
         placeholder.setGravity(Gravity.CENTER);
         placeholder.addView(text("Opening note…", 16, MUTED, Typeface.NORMAL));
         worker.execute(() -> {
@@ -236,8 +236,21 @@ public final class DiaryActivity extends Activity {
     private void loadHomeSummaries(LinearLayout home) {
         final int token=++homeLoadToken; SecretKey loadKey=key;
         worker.execute(()->{
-            ArrayList<NoteSummary> summaries=database.readSummaries(loadKey);
-            int storedCount=database.count();
+            ArrayList<NoteSummary> summaries;
+            int storedCount;
+            try {
+                storedCount=database.count();
+                final int total=storedCount;
+                summaries=database.readSummaries(loadKey, batch -> runOnUiThread(()->{
+                    if(root!=home||token!=homeLoadToken)return;
+                    if(batch.size()==1)notes.clear(); notes.addAll(batch); refreshVisible();
+                    if(countLabel!=null)countLabel.setText("Loading notes · "+notes.size()+" / "+total);
+                }));
+            }
+            catch (RuntimeException | OutOfMemoryError e) {
+                runOnUiThread(()->{if(root==home)Toast.makeText(this,"Could not list notes. Stored data was preserved.",Toast.LENGTH_LONG).show();});
+                return;
+            }
             runOnUiThread(()->{
                 if(root!=home||token!=homeLoadToken)return;
                 notes.clear();notes.addAll(summaries);
@@ -477,6 +490,7 @@ public final class DiaryActivity extends Activity {
     private SecretKey loadOrCreateDeviceKey() throws Exception {
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
         if(store.containsAlias(KEY_ALIAS))return (SecretKey)store.getKey(KEY_ALIAS,null);
+        if(database.count()>0 && !preferences.contains("salt"))throw new IllegalStateException("Existing notes have no matching device key; data preserved");
         KeyGenerator generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
         generator.init(new KeyGenParameterSpec.Builder(KEY_ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
@@ -484,7 +498,32 @@ public final class DiaryActivity extends Activity {
         return generator.generateKey();
     }
     private void showStorageError(){new AlertDialog.Builder(this).setTitle("Private storage unavailable").setMessage("Diary could not open its encrypted storage on this phone.").setPositiveButton("Close",(d,w)->finish()).show();}
-    private void showLegacyMigration(){EditText field=edit("Previous app passphrase",true);new AlertDialog.Builder(this).setTitle("Convert old notebook").setMessage("Enter the passphrase from your previous Diary app once. Notes will be re-encrypted for this phone, then the old passphrase is removed.").setView(field).setNegativeButton("Close",(d,w)->finish()).setPositiveButton("Convert",(d,w)->{String pass=field.getText().toString();worker.execute(()->{try{SecretKeySpec oldKey=derive(pass,Base64.decode(preferences.getString("salt",""),Base64.DEFAULT));Encrypted verifier=new Encrypted(Base64.decode(preferences.getString("verifierIv",""),Base64.DEFAULT),Base64.decode(preferences.getString("verifierCipher",""),Base64.DEFAULT));if(!"DIARY_PRIVATE_V1".equals(new String(decrypt(verifier,oldKey),StandardCharsets.UTF_8)))throw new Exception("Bad passphrase");ArrayList<Note> oldNotes=new ArrayList<>();try(Cursor c=database.getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes",null)){while(c.moveToNext()){Note note=Note.fromJson(c.getString(0),c.getLong(1),new String(decrypt(new Encrypted(c.getBlob(2),c.getBlob(3)),oldKey),StandardCharsets.UTF_8));normalizeImportedNote(note);oldNotes.add(note);}}for(Note note:oldNotes)database.write(note,key);preferences.edit().remove("salt").remove("verifierIv").remove("verifierCipher").apply();runOnUiThread(this::showHome);}catch(Exception e){runOnUiThread(()->{Toast.makeText(this,"Passphrase was not accepted or old data could not be converted.",Toast.LENGTH_LONG).show();showLegacyMigration();});}});}).show();}
+    private void showLegacyMigration(){
+        EditText field=edit("Previous app passphrase",true);
+        new AlertDialog.Builder(this).setTitle("Convert old notebook")
+            .setMessage("Enter the previous passphrase to convert the notebook on this phone. Existing notes are preserved.")
+            .setView(field).setNegativeButton("Close",(d,w)->finish())
+            .setPositiveButton("Convert",(d,w)->{
+                String pass=field.getText().toString();
+                worker.execute(()->{
+                    try {
+                        SecretKeySpec oldKey=derive(pass,Base64.decode(preferences.getString("salt",""),Base64.DEFAULT));
+                        Encrypted verifier=new Encrypted(Base64.decode(preferences.getString("verifierIv",""),Base64.DEFAULT),
+                            Base64.decode(preferences.getString("verifierCipher",""),Base64.DEFAULT));
+                        if(!"DIARY_PRIVATE_V1".equals(new String(decrypt(verifier,oldKey),StandardCharsets.UTF_8)))
+                            throw new IllegalArgumentException("Incorrect passphrase");
+                        database.convertLegacyRows(oldKey,key);
+                        preferences.edit().remove("salt").remove("verifierIv").remove("verifierCipher").apply();
+                        runOnUiThread(this::showHome);
+                    } catch(Exception | OutOfMemoryError e) {
+                        runOnUiThread(()->{
+                            Toast.makeText(this,"Conversion failed. Stored rows were preserved.",Toast.LENGTH_LONG).show();
+                            showLegacyMigration();
+                        });
+                    }
+                });
+            }).show();
+    }
     private SecretKeySpec derive(String pass,byte[] salt)throws Exception{PBEKeySpec spec=new PBEKeySpec(pass.toCharArray(),salt,KDF_ROUNDS,256);byte[] material=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();spec.clearPassword();return new SecretKeySpec(material,"AES");}
     private Encrypted encrypt(byte[] plain,SecretKey secret)throws Exception{Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,secret);return new Encrypted(cipher.getIV(),cipher.doFinal(plain));}
     private byte[] decrypt(Encrypted encrypted,SecretKey secret)throws Exception{Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,secret,new GCMParameterSpec(128,encrypted.iv));return cipher.doFinal(encrypted.ciphertext);}
@@ -526,29 +565,161 @@ public final class DiaryActivity extends Activity {
         @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion){}
         void write(Note note,SecretKey secret){try{writeEncrypted(note.id,note.updated,encrypt(note.toJson().toString().getBytes(StandardCharsets.UTF_8),secret));}catch(Exception e){runOnUiThread(()->Toast.makeText(DiaryActivity.this,"Could not save note",Toast.LENGTH_LONG).show());}}
         void writeEncrypted(String id,long updated,Encrypted encrypted){SQLiteDatabase db=getWritableDatabase();ContentValues values=new ContentValues();values.put("id",id);values.put("updated",updated);values.put("iv",encrypted.iv);values.put("ciphertext",encrypted.ciphertext);if(db.insertWithOnConflict("notes",null,values,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IllegalStateException("SQLite did not save the note");}
+        // Keep ciphertext blobs below Android's CursorWindow limit. No database
+        // schema, key, or stored row is changed by these read operations.
+        Encrypted readEncryptedById(String id) {
+            SQLiteDatabase db=getReadableDatabase();
+            byte[] iv; int length;
+            try(Cursor c=db.rawQuery("SELECT iv,length(ciphertext) FROM notes WHERE id=?",new String[]{id})) {
+                if(!c.moveToFirst())return null;
+                iv=c.getBlob(0); length=c.getInt(1);
+            }
+            if(length<16 || length>128*1024*1024)throw new IllegalStateException("Unsupported encrypted row size");
+            byte[] ciphertext=new byte[length];
+            final int chunk=256*1024;
+            for(int offset=0;offset<length;offset+=chunk) {
+                int size=Math.min(chunk,length-offset);
+                try(Cursor c=db.rawQuery("SELECT substr(ciphertext,?,?) FROM notes WHERE id=?",
+                        new String[]{String.valueOf(offset+1),String.valueOf(size),id})) {
+                    if(!c.moveToFirst())throw new IllegalStateException("Missing encrypted row");
+                    byte[] part=c.getBlob(0);
+                    if(part==null || part.length!=size)throw new IllegalStateException("Incomplete encrypted row");
+                    System.arraycopy(part,0,ciphertext,offset,size);
+                }
+            }
+            return new Encrypted(iv,ciphertext);
+        }
         Note readById(String id,SecretKey secret){
             if(secret==null)return null;
-            try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes WHERE id=?",new String[]{id})){
-                if(!c.moveToFirst())return null;
-                Note note=Note.fromJson(c.getString(0),c.getLong(1),new String(decrypt(new Encrypted(c.getBlob(2),c.getBlob(3)),secret),StandardCharsets.UTF_8));
-                if(normalizeImportedNote(note)){note.updated=System.currentTimeMillis();write(note,secret);}
+            try {
+                Encrypted e=readEncryptedById(id);
+                if(e==null)return null;
+                long updated;
+                try(Cursor c=getReadableDatabase().rawQuery("SELECT updated FROM notes WHERE id=?",new String[]{id})) {
+                    if(!c.moveToFirst())return null;
+                    updated=c.getLong(0);
+                }
+                Note note=Note.fromJson(id,updated,new String(decrypt(e,secret),StandardCharsets.UTF_8));
+                normalizeImportedNote(note); // View-only normalization; stored row is unchanged.
                 return note;
-            }catch(Exception e){android.util.Log.e("Diary","Could not read note",e);return null;}
+            }catch(Exception | OutOfMemoryError e){android.util.Log.w("Diary","Could not read note; row preserved",e);return null;}
         }
-        ArrayList<NoteSummary> readSummaries(SecretKey secret){
+        // Read only bounded prefixes of JSON strings for the home screen.
+        // Imported originals can be large base64 strings and are skipped.
+        private int nextNonSpace(java.io.PushbackReader r)throws java.io.IOException {
+            int c; do {c=r.read();}while(c>=0 && Character.isWhitespace(c)); return c;
+        }
+        private String jsonString(java.io.PushbackReader r,int limit)throws java.io.IOException {
+            StringBuilder b=new StringBuilder(); int c;
+            while((c=r.read())!=-1) {
+                if(c=='"')return b.toString();
+                if(c=='\\') {
+                    c=r.read();
+                    switch(c) {
+                        case '"': case '\\': case '/': break;
+                        case 'b': c='\b';break;
+                        case 'f': c='\f';break;
+                        case 'n': c='\n';break;
+                        case 'r': c='\r';break;
+                        case 't': c='\t';break;
+                        case 'u':
+                            int value=0;
+                            for(int i=0;i<4;i++){int digit=Character.digit(r.read(),16);if(digit<0)throw new java.io.IOException("Invalid escape");value=(value<<4)|digit;}
+                            c=value;break;
+                        default: throw new java.io.IOException("Invalid escape");
+                    }
+                }
+                if(b.length()<limit)b.append((char)c);
+            }
+            throw new java.io.IOException("Unterminated string");
+        }
+        private NoteSummary summarize(String id,long updated,byte[] plain)throws Exception {
+            NoteSummary item=new NoteSummary();item.id=id;item.updated=updated;
+            try(java.io.PushbackReader r=new java.io.PushbackReader(new java.io.InputStreamReader(
+                    new java.io.ByteArrayInputStream(plain),StandardCharsets.UTF_8),1)) {
+                if(nextNonSpace(r)!='{')throw new java.io.IOException("Invalid note");
+                int c;
+                while((c=nextNonSpace(r))!='}' && c!=-1) {
+                    if(c==',')c=nextNonSpace(r);
+                    if(c!='"')throw new java.io.IOException("Invalid field");
+                    String name=jsonString(r,100);
+                    if(nextNonSpace(r)!=':')throw new java.io.IOException("Invalid field");
+                    c=nextNonSpace(r);
+                    if(c=='"') {
+                        int limit=name.equals("text")?400:(name.equals("title")||name.equals("sourceName")||name.equals("mime")?500:0);
+                        String value=jsonString(r,limit);
+                        switch(name){case "title":item.title=value;break;case "text":item.preview=value;break;
+                            case "sourceName":item.sourceName=value;break;case "mime":item.mime=value;break;}
+                    } else {
+                        // Note JSON contains only scalar values.
+                        while(c!=-1 && c!=',' && c!='}')c=r.read();
+                        if(c!=-1)r.unread(c);
+                    }
+                }
+            }
+            return item;
+        }
+        ArrayList<NoteSummary> readSummaries(SecretKey secret, java.util.function.Consumer<ArrayList<NoteSummary>> progress){
             ArrayList<NoteSummary> out=new ArrayList<>();if(secret==null)return out;
-            try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes ORDER BY updated DESC",null)){
+            try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated FROM notes ORDER BY updated DESC",null)){
                 while(c.moveToNext()){
+                    String id=c.getString(0);long updated=c.getLong(1);
                     try{
-                        String json=new String(decrypt(new Encrypted(c.getBlob(2),c.getBlob(3)),secret),StandardCharsets.UTF_8);
-                        JSONObject data=new JSONObject(json);NoteSummary item=new NoteSummary();item.id=c.getString(0);item.updated=c.getLong(1);item.title=data.optString("title","");item.sourceName=data.optString("sourceName","");item.mime=data.optString("mime","application/octet-stream");
-                        String body=data.optString("text","");item.preview=body.substring(0,Math.min(400,body.length()));out.add(item);
-                    }catch(Exception e){android.util.Log.w("Diary","Skipping unreadable note row",e);}
+                        Encrypted e=readEncryptedById(id);
+                        if(e==null)throw new IllegalStateException("Missing row");
+                        out.add(summarize(id,updated,decrypt(e,secret)));
+                    }catch(Exception | OutOfMemoryError e){
+                        android.util.Log.w("Diary","Could not preview note; row preserved",e);
+                        NoteSummary fallback=new NoteSummary();fallback.id=id;fallback.updated=updated;
+                        fallback.title="Encrypted note";fallback.preview="Preview unavailable. Tap to try opening.";
+                        out.add(fallback);
+                    }
+                    if(out.size()==1 || out.size()%50==0) {
+                        int from=out.size()==1?0:(out.size()==50?1:out.size()-50);
+                        progress.accept(new ArrayList<>(out.subList(from,out.size())));
+                    }
                 }
             }
             return out;
         }
-        ArrayList<Note> readAll(SecretKey secret){ArrayList<Note> out=new ArrayList<>();if(secret==null)return out;try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes",null)){while(c.moveToNext()){try{Encrypted e=new Encrypted(c.getBlob(2),c.getBlob(3));out.add(Note.fromJson(c.getString(0),c.getLong(1),new String(decrypt(e,secret),StandardCharsets.UTF_8)));}catch(Exception ignored){}}}for(Note note:out){if(normalizeImportedNote(note)){note.updated=System.currentTimeMillis();write(note,secret);}}return out;}
+        ArrayList<Note> readAll(SecretKey secret){
+            if(secret==null)throw new IllegalStateException("No device key");
+            ArrayList<Note> out=new ArrayList<>();
+            try(Cursor c=getReadableDatabase().rawQuery("SELECT id FROM notes",null)){
+                while(c.moveToNext()){
+                    Note note=readById(c.getString(0),secret);
+                    if(note==null)throw new IllegalStateException("A note could not be read; backup stopped");
+                    out.add(note);
+                }
+            }
+            return out;
+        }
+        void convertLegacyRows(SecretKey oldKey,SecretKey newKey) throws Exception {
+            SQLiteDatabase db=getWritableDatabase();
+            ArrayList<String> ids=new ArrayList<>();
+            try(Cursor c=db.rawQuery("SELECT id FROM notes",null)){while(c.moveToNext())ids.add(c.getString(0));}
+            db.beginTransaction();
+            try {
+                for(String id:ids) {
+                    Encrypted row=readEncryptedById(id);
+                    if(row==null)throw new IllegalStateException("Missing note");
+                    byte[] plain;
+                    try {plain=decrypt(row,oldKey);}
+                    catch(Exception oldFailure) {
+                        // A previous conversion may have committed before preferences were updated.
+                        decrypt(row,newKey);
+                        continue;
+                    }
+                    long updated;
+                    try(Cursor c=db.rawQuery("SELECT updated FROM notes WHERE id=?",new String[]{id})){
+                        if(!c.moveToFirst())throw new IllegalStateException("Missing note");
+                        updated=c.getLong(0);
+                    }
+                    writeEncrypted(id,updated,encrypt(plain,newKey));
+                }
+                db.setTransactionSuccessful();
+            } finally {db.endTransaction();}
+        }
         ArrayList<EncryptedRow> rawRows(){ArrayList<EncryptedRow> out=new ArrayList<>();try(Cursor c=getReadableDatabase().rawQuery("SELECT id,updated,iv,ciphertext FROM notes",null)){while(c.moveToNext())out.add(new EncryptedRow(c.getString(0),c.getLong(1),new Encrypted(c.getBlob(2),c.getBlob(3))));}return out;}
         void delete(String id){getWritableDatabase().delete("notes","id=?",new String[]{id});}
         int count(){try(Cursor c=getReadableDatabase().rawQuery("SELECT COUNT(*) FROM notes",null)){return c.moveToFirst()?c.getInt(0):0;}}
