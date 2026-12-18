@@ -1,4 +1,5 @@
 name: Build Diary Android app
+run-name: Diary 1.1.3 startup fix
 
 on:
   push:
